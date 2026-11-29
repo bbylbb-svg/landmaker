@@ -186,11 +186,11 @@ Deno.serve(async (req) => {
 
       seenIds.add(id);
 
-      const startTime = str(s.time).trim();
+      const startTime = str(s.time).trim() || "09:00";
       const endTime = str(s.endTime).trim();
-      const allDay = s.allDay === true;
-      // 시간 미지정 일반 일정은 임의로 종일 변환하지 않는다.
-      if (!allDay && !validTime(startTime)) continue;
+      const allDay = false;
+      // 시간 미지정 실제 일정은 한국시간 오전 9시로 전송한다.
+      if (!validTime(startTime)) continue;
 
       // 원본 네이버 일정은 원래 UID를 유지한다. 신규 일정 UID는 변경하지 않는다.
       const uid = imported && str(s.sourceUid) && !str(s.sourceUid).includes("|")
