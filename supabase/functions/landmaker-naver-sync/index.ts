@@ -28,7 +28,7 @@ function calendar(event:NonNullable<ReturnType<typeof eventData>>){
   if(end<=start)end=event.endTime?new Date(end.getTime()+86400000):new Date(start.getTime()+3600000);
   lines.push('DTSTART:'+stamp(start),'DTEND:'+stamp(end));
  }
- lines.push('STATUS:CONFIRMED','END:VEVENT','END:VCALENDAR');return {uid,ics:lines.map(fold).join('\r\n')+'\r\n'};
+ lines.push('SEQUENCE:'+Math.floor(Date.now()/1000),'STATUS:CONFIRMED','END:VEVENT','END:VCALENDAR');return {uid,ics:lines.map(fold).join('\r\n')+'\r\n'};
 }
 async function crypt(value:string,secret:string,decrypt:boolean){
  const material=await crypto.subtle.digest('SHA-256',enc.encode('landmaker-naver-tokens-v1:'+secret));
@@ -72,7 +72,11 @@ Deno.serve(async(req:Request)=>{
    if(count>=10||Date.now()-started>40000)break;
    const {uid,ics}=calendar(event);
    const response=await fetch('https://openapi.naver.com/calendar/createSchedule.json',{method:'POST',headers:{Authorization:'Bearer '+tokens.access_token},body:new URLSearchParams({calendarId:connection.calendar_id,scheduleIcalString:ics}),signal:AbortSignal.timeout(8000)});
-   const result=await response.json();if(!response.ok||result.result!=='success')throw Error('naver_http_'+response.status+'_'+str(result.errorCode||result.error_code||'rejected').replace(/[^a-zA-Z0-9_-]/g,''));
+   const result=await response.json();if(!response.ok||result.result!=='success'){
+    const diagnostic={status:response.status,keys:Object.keys(result),result:result.result,errorCode:result.errorCode||result.error_code,errorMessage:result.errorMessage||result.error_description,returnValue:result.returnValue};
+    await db.from('lm_naver_sync_control').update({last_error:JSON.stringify(diagnostic).slice(0,1500)}).eq('id',1);
+    return json({error:'naver_rejected',diagnostic},502);
+   }
    if(str(result.returnValue?.calendarId)!==connection.calendar_id)throw Error('target_mismatch');
    const {error}=await db.from('lm_naver_synced').upsert({calendar_id:connection.calendar_id,schedule_id:event.id,fingerprint,uid,synced_at:new Date().toISOString()});if(error)throw Error('synced_save');
    processes.push(str(result.returnValue?.processType));count++;
