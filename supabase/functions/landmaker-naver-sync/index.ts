@@ -10,10 +10,10 @@ const addDay=(v:string)=>new Date(Date.parse(v+'T00:00:00Z')+86400000).toISOStri
 const stamp=(d:Date)=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/,'Z');
 function fold(s:string){let out='',bytes=0;for(const c of s){const n=enc.encode(c).length;if(bytes+n>75){out+='\r\n ';bytes=1;}out+=c;bytes+=n;}return out;}
 function eventData(s:Schedule){
- const date=str(s.date),time=str(s.time).trim(),title=str(s.content).trim();
+ const date=str(s.date),time=str(s.time).trim()||'09:00',title=str(s.content).trim();
  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  if(!s.id||!dateOk(date)||date<today||s.kind==='todo'||s.source==='naver-ics'||!title||title==='업무 일정')return null;
- const allDay=s.allDay===true;if(!allDay&&!timeOk(time))return null;
+ const allDay=false;if(!timeOk(time))return null;
  const endDate=dateOk(str(s.endDate))&&str(s.endDate)>=date?str(s.endDate):date;
  const details=[str(s.description),s.staff?'담당: '+str(s.staff):'',s.done===true?'랜드메이커 완료':''].filter(Boolean).join('\n');
  return {id:str(s.id),date,time,allDay,endDate,endTime:timeOk(str(s.endTime))?str(s.endTime):'',title,description:details,place:str(s.place)};
