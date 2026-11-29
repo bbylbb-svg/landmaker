@@ -66,6 +66,7 @@ Deno.serve(async(req:Request)=>{
   let count=0,unchanged=0;const processes=[];const started=Date.now();const seen=new Set<string>();
   const body=await req.json().catch(()=>({}));
   for(const schedule of schedules||[]){
+   if(body.scheduleId && str(schedule.id)!==str(body.scheduleId))continue;
    const event=eventData(schedule);if(!event||seen.has(event.id))continue;seen.add(event.id);
    const fingerprint=await hash(JSON.stringify(event));
    if(known.get(event.id)===fingerprint&&!body.verify){unchanged++;continue;}
