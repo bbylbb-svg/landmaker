@@ -30,11 +30,11 @@ function kakaoCloud(){
   return body?null:r.json();
  }
  return {
-  async list(table,order){
+  async list(table,order,onPage){
    const rows=[];
    for(let offset=0;;offset+=500){
     const batch=await call(table,'?order='+order+'&limit=500&offset='+offset);
-    rows.push(...batch);if(batch.length<500)return rows;
+    rows.push(...batch);onPage?.(rows);if(batch.length<500)return rows;
    }
   },
   async write(table,rows,merge=false){
@@ -112,7 +112,7 @@ $('[data-kakao-results]').addEventListener('click',event=>{
 });
 function draw(jumpId,extend=0){const q=normal($('[data-kakao-query]').value),room=$('[data-kakao-room-filter]').value,author=$('[data-kakao-author-filter]').value,filtered=rows.filter(x=>(x.id===jumpId||(completedOnly?checked.has(x.id):q||!checked.has(x.id)))&&(!room||x.room===room)&&(!author||x.author===author)&&(!q||normal([x.room,x.author,x.date,x.time,x.text].join(' ')).includes(q))).sort((a,b)=>(b.date+' '+timeKey(b.time)).localeCompare(a.date+' '+timeKey(a.time)));if(jumpId){const index=filtered.findIndex(x=>x.id===jumpId);rangeStart=Math.max(0,index-50);rangeEnd=Math.min(filtered.length,index+51)}else if(extend===2){rangeEnd=Math.min(filtered.length,rangeEnd);if(rangeStart>=rangeEnd)rangeStart=Math.max(0,rangeEnd-100)}else if(extend<0)rangeStart=Math.max(0,rangeStart-100);else if(extend===1)rangeEnd=Math.min(filtered.length,rangeEnd+100);else if(!extend){rangeStart=page*100;rangeEnd=Math.min(filtered.length,rangeStart+100)}status('보관 '+rows.length+'건 · 대화 '+filtered.length+'건 · '+(filtered.length?rangeStart+1:0)+'~'+rangeEnd+'번째 표시 · 앞뒤 대화 계속 불러오기');$('[data-kakao-results]').innerHTML=filtered.slice(rangeStart,rangeEnd).map(x=>`<article data-kakao-message-id="${esc(x.id)}" style="border:${marked(x)?'3px solid #087f83':'1px solid #d9e6e9'};border-radius:8px;padding:12px;margin:10px 0;background:${checked.has(x.id)?'#eeeeee':'#ffffff'}" data-input-checked="${checked.has(x.id)}"><div data-kakao-actions style="float:right;display:flex;align-items:center;gap:10px;margin:0 0 8px 12px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:14px"><input type="checkbox" data-kakao-checked="${esc(x.id)}" aria-label="이 대화 입력확인" ${checked.has(x.id)?'checked':''} ${canMark?'':'disabled'} style="width:18px;height:18px;margin:0">입력확인</label><button type="button" data-kakao-mark="${esc(x.id)}" ${canMark?'':'disabled'} style="margin:0">${marked(x)?'★ 북마크 저장됨':'☆ 북마크 추가'}</button></div><b>${esc(x.room)} · ${esc(x.author)}</b><small style="display:block">${esc(x.date||'원문 날짜 미확인')} ${esc(x.time)} · ${esc(x.source)}</small>${openMessage?`<button type="button" class="alt" data-kakao-open="${esc(x.id)}" title="고객·매물 연결" style="display:block;clear:both;width:100%;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">${esc(x.text)}</button>`:`<div style="white-space:pre-wrap;margin-top:8px">${esc(x.text)}</div>`}${photoMemo(x)}</article>`).join('')||'<p>검색 결과가 없습니다.</p>';for(const button of host.querySelectorAll('[data-kakao-mark]'))button.onclick=async()=>{const x=rows.find(r=>r.id===button.dataset.kakaoMark);if(!x||!canMark)return;const next={id:x.id,signature:signature(scope,x),room:x.room,date:x.date,time:x.time,author:x.author,preview:x.text.slice(0,80),query:$('[data-kakao-query]').value,roomFilter:$('[data-kakao-room-filter]').value,authorFilter:$('[data-kakao-author-filter]').value,at:new Date().toISOString()};try{if(cloud)await cloudMark(x.id,'bookmark',true);const existing=bookmarks.find(b=>sameMark(x,b));const all=existing?bookmarks:[next,...bookmarks];if(!cloud)localStorage.setItem(bookmarkKey,JSON.stringify(all));bookmarks=all;bookmark=existing||next;bookmarkLabel();draw(null,2);const card=[...host.querySelectorAll('[data-kakao-message-id]')].find(c=>c.dataset.kakaoMessageId===x.id);card?.scrollIntoView?.({block:'center'});}catch(error){status('북마크 저장 실패: '+error.message)}};$('[data-kakao-prev]').disabled=rangeStart===0;$('[data-kakao-next]').disabled=rangeEnd>=filtered.length}
 async function refresh(){
- const local=await list(scope);rows=local;
+ const local=await list(scope);if(!rows.length&&local.length){rows=local;draw();}
  const selectedBookmark=bookmark?.id;
  if(cloud)try{
   const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');
@@ -120,7 +120,27 @@ async function refresh(){
   checked=new Set(JSON.parse(localStorage.getItem(checkedKey)||'[]'));
   bookmark=bookmarks.find(b=>b.id===selectedBookmark)||bookmarks[0]||null;
   bookmarkLabel();
-  const [messages,marks,keyed]=await Promise.all([cloud.list('messages','id'),cloud.list('marks','message_id,kind'),kakaoSharedRows(local)]);
+  const [marks,keyed]=await Promise.all([cloud.list('marks','message_id,kind'),kakaoSharedRows(local)]);
+  const localIds=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
+  function showMessages(messages){
+   const common=new Map(messages.map(({id,message})=>[id,{...message,id:localIds.get(id)||id,cloudId:id}]));
+   rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];
+   for(const mark of marks){
+    const row=common.get(mark.message_id);if(!row)continue;
+    if(mark.kind==='checked'){
+     if(mark.enabled)checked.add(row.id);else checked.delete(row.id);
+    }else{
+     bookmarks=bookmarks.filter(b=>b.id!==row.id);
+     if(mark.enabled)bookmarks.push({...row,preview:String(row.text||'').slice(0,80)});
+    }
+   }
+   bookmark=bookmarks.find(b=>b.id===selectedBookmark)||bookmarks[0]||null;
+   bookmarkLabel();draw();
+  }
+  const messages=await cloud.list('messages','message->>date.desc,id',batch=>{
+   cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');
+   if(batch.length===500&&!rows.some(row=>row.cloudId))showMessages(batch);
+  });
   const originals=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
   const common=new Map(messages.map(({id,message})=>[id,{...message,id:originals.get(id)||id,cloudId:id}]));
   rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];
@@ -183,11 +203,11 @@ if(cloud){
   publish.disabled=true;reload.disabled=true;
   inFlight=(async()=>{
    try{
+    await refresh();
     await migrate();
     migrated=true;
     if(current()){
      if(!force&&host.querySelector('[data-kakao-results]').contains(document.activeElement))return true;
-     await refresh();
      const receipt=$('[data-kakao-receipt]');
      if(receipt.textContent.includes('공용 저장 대기 중'))receipt.textContent='공용 저장 완료 · 다른 PC에서 조회할 수 있습니다.';
     }
@@ -206,6 +226,7 @@ if(cloud){
  async function migrate(){
    const local=await list(scope);
    if(!local.length)return;
+   cloudStatus('대화 목록 표시 완료 · 이 PC의 저장 기록 확인 중');
    const [keyed,messages]=await Promise.all([kakaoSharedRows(local),cloud.list('messages','id')]);
    const known=new Set(messages.map(row=>row.id));
    await cloud.write('messages',keyed.filter(row=>!known.has(row.id)));
@@ -231,7 +252,12 @@ if(cloud){
  },20000);
 }
 
-try{if(startCloudSync)void startCloudSync();else await refresh();const receipt=JSON.parse(localStorage.getItem('landmaker-kakao-receipt-'+scope)||'null');if(receipt)$('[data-kakao-receipt]').textContent=receipt.message}catch(e){status('카톡 보관함 열기 실패: '+e.message)}
+try{
+ status('저장된 대화를 불러오는 중…');
+ const savedRows=await list(scope);
+ rows=savedRows;draw();
+ if(cloud)cloudStatus('공용 대화 확인 중…');
+ if(startCloudSync)void startCloudSync();else await refresh();const receipt=JSON.parse(localStorage.getItem('landmaker-kakao-receipt-'+scope)||'null');if(receipt)$('[data-kakao-receipt]').textContent=receipt.message}catch(e){status('카톡 보관함 열기 실패: '+e.message)}
 }
 const api={parse,normal,timeKey,view,kakaoCloud,list,put,detectRoom,signature,linkRoom,legacyMatches};if(typeof module!=='undefined'&&module.exports)module.exports=api;if(root)root.LMKakaoArchive=api;
 })(typeof window==='undefined'?null:window);
