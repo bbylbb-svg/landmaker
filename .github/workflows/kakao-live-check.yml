@@ -3,7 +3,7 @@ on:
   push:
     paths:
       - 'pc-kakao/**'
-      - 'tests/kakao-live.test.cjs'
+      - 'tests/kakao-*.test.cjs'
       - '.github/workflows/kakao-live-check.yml'
   workflow_dispatch:
 permissions:
@@ -47,4 +47,4 @@ jobs:
         shell: pwsh
         run: |
           $env:NODE_PATH="$env:RUNNER_TEMP/lm-live-tests/node_modules"
-          node --test tests/kakao-live.test.cjs
+          node --test tests/kakao-live.test.cjs tests/kakao-upload.test.cjs tests/kakao-archive.test.cjs tests/kakao-checked.test.cjs tests/kakao-bookmark.test.cjs tests/kakao-incremental.test.cjs

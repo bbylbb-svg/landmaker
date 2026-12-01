@@ -28,6 +28,7 @@ test('live file tail uploads once, retries safely and keeps repeated identical m
  const host=w.document.querySelector('main');
  try{
   await w.LMKakaoArchive.view(host,'이보배',null,cloud);
+  await host.querySelector('[data-kakao-live-enable]').onclick();
   await new Promise(resolve=>setTimeout(resolve,80));
   const message={room:'시험 업무방',date:'2026-12-01',time:'오후 1:00',author:'직원',text:'같은 글'};
   text=[0,1].map(occurrence=>JSON.stringify({format:'landmaker-kakao-live-v1',message:{...message,occurrence}})).join('\n')+'\n';
