@@ -209,6 +209,22 @@ function Commit-Export([string]$path,[string]$directory) {
     if([IO.File]::Exists($latest)) { [IO.File]::Replace($path,$latest,$previous) }
     else { [IO.File]::Move($path,$latest) }
 }
+function Save-ExportDialog($dialog,[string]$path) {
+    $editCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+    $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$editCondition)
+    $fileEdits=@($edits | Where-Object { $_.Current.AutomationId -in @('1001','1148') })
+    $saveCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'1')
+    $save=$dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition)
+    if($fileEdits.Count -ne 1 -or $null -eq $save -or $save.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
+        throw '저장창의 파일 이름 또는 저장 버튼을 확실히 찾지 못했습니다. 저장창은 그대로 두었습니다.'
+    }
+    $value=$null;$invoke=$null
+    if(-not $fileEdits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly) { throw '파일 이름을 자동 입력할 수 없습니다.' }
+    if(-not $save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) { throw '저장 버튼을 자동 실행할 수 없습니다.' }
+    $value.SetValue($path)
+    if($value.Current.Value -ne $path) { throw '저장 경로 확인에 실패했습니다.' }
+    $invoke.Invoke()
+}
 function Export-ChatText($target,[string]$directory) {
     $rootHandle=[IntPtr]$target.Current.NativeWindowHandle
     $processId=[int]$target.Current.ProcessId
@@ -228,21 +244,8 @@ function Export-ChatText($target,[string]$directory) {
         $dialog=Find-ExportDialog $processId $rootHandle
     }
     if($null -eq $dialog) { throw '열린 카톡 저장창을 감지하지 못했습니다.' }
-    $editCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
-    $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$editCondition)
-    $fileEdits=@($edits | Where-Object { $_.Current.AutomationId -in @('1001','1148') })
-    $saveCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'1')
-    $save=$dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition)
-    if($fileEdits.Count -ne 1 -or $null -eq $save -or $save.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
-        throw '저장창의 파일 이름 또는 저장 버튼을 확실히 찾지 못했습니다. 저장창은 그대로 두었습니다.'
-    }
     $path=Join-Path $directory ('landmaker-kakao-pending-'+[Guid]::NewGuid().ToString('N')+'.txt')
-    $value=$null;$invoke=$null
-    if(-not $fileEdits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly) { throw '파일 이름을 자동 입력할 수 없습니다.' }
-    if(-not $save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) { throw '저장 버튼을 자동 실행할 수 없습니다.' }
-    $value.SetValue($path)
-    if($value.Current.Value -ne $path) { throw '저장 경로 확인에 실패했습니다.' }
-    $invoke.Invoke()
+    Save-ExportDialog $dialog $path
     $deadline=[DateTime]::UtcNow.AddSeconds(90)
     $signature='';$stableSince=[DateTime]::UtcNow
     while([DateTime]::UtcNow -lt $deadline) {
