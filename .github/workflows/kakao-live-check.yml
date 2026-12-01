@@ -4,6 +4,7 @@ on:
     paths:
       - 'pc-kakao/**'
       - 'tests/kakao-live.test.cjs'
+      - 'tests/kakao-key-delivery.ps1'
       - '.github/workflows/kakao-live-check.yml'
   workflow_dispatch:
 permissions:
