@@ -28,11 +28,14 @@ jobs:
           foreach ($command in $native) { . ([scriptblock]::Create($command.Extent.Text)) }
           $functions=$ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true)
           foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
+          if ([LandmakerWindowReader]::CopyList([IntPtr]::Zero) -ne 'missing_window') { throw 'Copy must reject an unbound window' }
           $utf8=New-Object System.Text.UTF8Encoding($false)
           $raw="2026년 12월 1일"+[Environment]::NewLine+"[직원] [오후 1:00] 첫 글"+[Environment]::NewLine+"[직원] [오후 1:01] 둘째 글"
           $items=Read-Messages $raw '시험 업무방'
           if ($items.Count -ne 2 -or $items[0].text -ne '첫 글') { throw 'Kakao text parser failed' }
           if ((Read-Messages '메시지를 입력하세요' '시험 업무방').Count -ne 0) { throw 'Input field must not become a message' }
+          $rawCR="2026년 12월 1일"+[char]13+"[직원] [오후 1:00] 첫 글"+[char]13+"[직원] [오후 1:01] 둘째 글"
+          if ((Read-Messages $rawCR '시험 업무방').Count -ne 2) { throw 'CR-only messages must be preserved' }
           if ((Hash-Text '대화') -ne (Hash-Text '대화')) { throw 'Unstable message key' }
       - uses: actions/setup-node@v4
         with:
