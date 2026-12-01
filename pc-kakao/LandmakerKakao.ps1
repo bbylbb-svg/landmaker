@@ -84,6 +84,17 @@ public static class LandmakerWindowReader {
         }
     }
 
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    public static uint ForegroundProcess() {
+        uint process; GetWindowThreadProcessId(GetForegroundWindow(),out process); return process;
+    }
+    public static bool ExportIdle() {
+        var input=new InputInfo {cbSize=(uint)Marshal.SizeOf(typeof(InputInfo))};
+        if(GetLastInputInfo(ref input)&&unchecked((uint)Environment.TickCount-input.tick)<2000)return false;
+        foreach(int key in new[]{1,2,4,16,17,18,91,92})if((GetAsyncKeyState(key)&0x8000)!=0)return false;
+        return true;
+    }
     public static List<Part> Read(IntPtr parent) {
         var parts = new List<Part>();
         if(parent==IntPtr.Zero)return parts;
@@ -145,12 +156,99 @@ function Read-Messages([string]$raw, [string]$room) {
     }
     return ,$items
 }
+function Find-ExportDialog([int]$processId) {
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$processId)
+    $roots=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
+    foreach($node in $roots) {
+        if($node.Current.ClassName -eq '#32770' -and $node.Current.Name -match '^(다른 이름으로 저장|Save As)$') { return $node }
+    }
+    return $null
+}
+function Wait-ExportStep([int]$milliseconds) {
+    $until=[DateTime]::UtcNow.AddMilliseconds($milliseconds)
+    do {
+        [System.Windows.Forms.Application]::DoEvents()
+        if(-not $script:collecting) { throw '사용자가 수집을 중지했습니다.' }
+        [System.Threading.Thread]::Sleep(30)
+    } while([DateTime]::UtcNow -lt $until)
+}
+function Read-CompleteExport([string]$path) {
+    $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+    try {
+        if($stream.Length -eq 0) { return '' }
+        $reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+function Commit-Export([string]$path,[string]$directory) {
+    $latest=Join-Path $directory 'landmaker-kakao-export-latest.txt'
+    $previous=Join-Path $directory 'landmaker-kakao-export-previous.txt'
+    if([IO.File]::Exists($latest)) { [IO.File]::Replace($path,$latest,$previous) }
+    else { [IO.File]::Move($path,$latest) }
+}
+function Export-ChatText($target,[string]$directory) {
+    $rootHandle=[IntPtr]$target.Current.NativeWindowHandle
+    $processId=[int]$target.Current.ProcessId
+    if((Get-Process -Id $processId).ProcessName -ne 'KakaoTalk') { throw '선택한 창이 카카오톡이 아닙니다.' }
+    if(Find-ExportDialog $processId) { throw '이미 열린 카톡 저장창을 먼저 닫아주세요.' }
+    if(-not [LandmakerWindowReader]::ExportIdle()) { return $null }
+    $previousWindow=[LandmakerWindowReader]::GetForegroundWindow()
+    $shell=New-Object -ComObject WScript.Shell
+    if(-not $shell.AppActivate([string]$target.Current.Name)) { throw '업무방 창을 앞으로 열지 못했습니다.' }
+    Wait-ExportStep 400
+    if([LandmakerWindowReader]::GetForegroundWindow() -ne $rootHandle) { throw '선택한 업무방과 활성 창이 달라 저장을 중지했습니다.' }
+    $shell.SendKeys('^s')
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    $dialog=$null
+    while($null -eq $dialog -and [DateTime]::UtcNow -lt $deadline) {
+        Wait-ExportStep 200
+        $dialog=Find-ExportDialog $processId
+    }
+    if($null -eq $dialog) { throw '카톡 저장창이 열리지 않았습니다.' }
+    $editCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+    $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$editCondition)
+    $fileEdits=@($edits | Where-Object { $_.Current.AutomationId -in @('1001','1148') })
+    $saveCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'1')
+    $save=$dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$saveCondition)
+    if($fileEdits.Count -ne 1 -or $null -eq $save -or $save.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
+        throw '저장창의 파일 이름 또는 저장 버튼을 확실히 찾지 못했습니다. 저장창은 그대로 두었습니다.'
+    }
+    $path=Join-Path $directory ('landmaker-kakao-pending-'+[Guid]::NewGuid().ToString('N')+'.txt')
+    $value=$null;$invoke=$null
+    if(-not $fileEdits[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$value) -or $value.Current.IsReadOnly) { throw '파일 이름을 자동 입력할 수 없습니다.' }
+    if(-not $save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) { throw '저장 버튼을 자동 실행할 수 없습니다.' }
+    $value.SetValue($path)
+    if($value.Current.Value -ne $path) { throw '저장 경로 확인에 실패했습니다.' }
+    $invoke.Invoke()
+    $deadline=[DateTime]::UtcNow.AddSeconds(90)
+    $signature='';$stableSince=[DateTime]::UtcNow
+    while([DateTime]::UtcNow -lt $deadline) {
+        Wait-ExportStep 300
+        if(-not [IO.File]::Exists($path)) { continue }
+        $file=Get-Item -LiteralPath $path
+        $current=[string]$file.Length+'|'+$file.LastWriteTimeUtc.Ticks
+        if($current -ne $signature) { $signature=$current;$stableSince=[DateTime]::UtcNow;continue }
+        if($file.Length -eq 0 -or ([DateTime]::UtcNow-$stableSince).TotalSeconds -lt 2) { continue }
+        # A save dialog still open means the export has not completed.
+        if(Find-ExportDialog $processId) { continue }
+        try { $raw=Read-CompleteExport $path } catch [IO.IOException] { continue }
+        if($raw) {
+            # Restore the previous window only while Kakao still owns the foreground.
+            if([LandmakerWindowReader]::ForegroundProcess() -eq $processId -and $previousWindow -ne [IntPtr]::Zero) {
+                [void][LandmakerWindowReader]::SetForegroundWindow($previousWindow)
+            }
+            return [PSCustomObject]@{path=$path;raw=$raw}
+        }
+    }
+    throw '내보내기 완료를 90초 안에 확인하지 못했습니다. 생성 중인 파일은 보존했습니다.'
+}
+
 $form = New-Object System.Windows.Forms.Form
-$form.Text = '랜드메이커 카톡 자동수집 시험판 v3.1'
+$form.Text = '랜드메이커 카톡 자동수집 시험판 v4 · 대화 저장'
 $form.Size = New-Object System.Drawing.Size(820, 630)
 $form.StartPosition = 'CenterScreen'
 $intro = New-Object System.Windows.Forms.Label
-$intro.Text = '업무방을 별도 창으로 열고 선택하세요. 시작 후 30초마다 읽을 수 있는 새 글을 PC에 보관합니다.'
+$intro.Text = '업무방을 선택하세요. 5분마다 대화를 내보냅니다. 저장할 때 카톡 창이 잠깐 앞으로 열립니다.'
 $intro.SetBounds(15,15,770,40); $form.Controls.Add($intro)
 $windows = New-Object System.Windows.Forms.ComboBox
 $windows.DropDownStyle = 'DropDownList'; $windows.DisplayMember = 'Title'; $windows.SetBounds(15,65,550,30); $form.Controls.Add($windows)
@@ -161,8 +259,8 @@ $room.SetBounds(15,110,550,30); $form.Controls.Add($room)
 $roomLabel = New-Object System.Windows.Forms.Label
 $roomLabel.Text = '랜드메이커의 기존 업무방 이름'; $roomLabel.SetBounds(580,113,200,25); $form.Controls.Add($roomLabel)
 $copyMode=New-Object System.Windows.Forms.CheckBox
-$copyMode.Text='대화 목록 복사 방식 사용 (클립보드를 잠시 사용하고 복원)'
-$copyMode.Checked=$true
+$copyMode.Text='대화 내용 저장 방식 · 입력 중에는 대기 · 대화 기록은 계속 보존'
+$copyMode.Checked=$true;$copyMode.Enabled=$false
 $copyMode.SetBounds(15,145,760,25);$form.Controls.Add($copyMode)
 $start = New-Object System.Windows.Forms.Button
 $start.Text = '자동수집 시작'; $start.SetBounds(15,180,175,36); $form.Controls.Add($start)
@@ -190,6 +288,7 @@ $preview.Multiline=$true; $preview.ReadOnly=$true; $preview.ScrollBars='Both'; $
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 30000
 $script:diagnostic=$null
+$script:collecting=$false;$script:reading=$false;$script:nextExport=[DateTime]::MinValue
 $script:target = $null; $script:selectedRoom = ''; $script:lastRawHash = ''
 $reload.Add_Click({
     $windows.Items.Clear()
@@ -204,94 +303,22 @@ $reload.Add_Click({
 })
 $windows.Add_SelectedIndexChanged({ if ($windows.SelectedItem) { $room.Text=$windows.SelectedItem.Title } })
 $read = {
-    if ($null -eq $script:target) { return }
+    if ($null -eq $script:target -or $script:reading -or -not $script:collecting) { return }
+    if([DateTime]::UtcNow -lt $script:nextExport) { return }
+    $script:reading=$true
+    $export=$null
     try {
+        $status.Text='카톡 대화 내보내기 확인 중 · 중지 버튼으로 멈출 수 있습니다.'
+        $export=Export-ChatText $script:target $folder
+        if($null -eq $export) { $status.Text='키보드 또는 마우스 사용 중 · 입력이 멈춘 뒤 다시 확인합니다.';return }
+        $script:nextExport=[DateTime]::UtcNow.AddMinutes(5)
         $candidates=[System.Collections.Generic.List[string]]::new()
-        $notes=[System.Collections.Generic.List[object]]::new()
-        $all=$script:target.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-        $names=[System.Collections.Generic.List[string]]::new()
-        for ($i=0;$i -lt [Math]::Min($all.Count,300);$i++) {
-            $node=$all.Item($i)
-            try {
-                if ($node.Current.IsPassword) { continue }
-                $type=$node.Current.ControlType
-                if ($type -eq [System.Windows.Automation.ControlType]::Edit -or $node.Current.ClassName -match '(?i)richedit') { continue }
-                $info=[ordered]@{type=$type.ProgrammaticName;class=$node.Current.ClassName;textLength=0;method='none'}
-                $pattern=$null
-                if ($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
-                    $raw=$pattern.DocumentRange.GetText(200000)
-                    if ($raw.Trim()) { $candidates.Add($raw); $info.textLength=$raw.Length; $info.method='TextPattern' }
-                }
-                $pattern=$null
-                if ($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.IsReadOnly) {
-                    $raw=$pattern.Current.Value
-                    if ($raw -and $raw.Trim()) { $candidates.Add($raw); $info.textLength=[Math]::Max($info.textLength,$raw.Length);$info.method+=' ValuePattern' }
-                }
-                if ($type -eq [System.Windows.Automation.ControlType]::Text -and $node.Current.Name) { $names.Add($node.Current.Name) }
-                $notes.Add($info)
-            } catch {}
-        }
-        if ($names.Count) { $candidates.Add(($names -join [Environment]::NewLine)) }
-        $nativeParts=[LandmakerWindowReader]::Read([IntPtr]$script:target.Current.NativeWindowHandle)
-        foreach ($part in $nativeParts) {
-            $notes.Add([ordered]@{type='Win32';class=$part.ClassName;textLength=$part.Text.Length;inputSkipped=$part.InputSkipped;method='WM_GETTEXT'})
-            if ($part.Text.Trim()) { $candidates.Add($part.Text) }
-        }
-        $copyResult='disabled'
-        if ($copyMode.Checked) {
-            $snapshot=New-Object System.Windows.Forms.DataObject
-            $hadClipboard=$false;$allowed=$true;$copiedSequence=0;$beforeCopy=0
-            try {
-                $original=[System.Windows.Forms.Clipboard]::GetDataObject()
-                if ($null -ne $original) {
-                    foreach ($format in $original.GetFormats($false)) {
-                        $value=$original.GetData($format,$false)
-                        if ($null -ne $value) {
-                            if ($value -is [System.IO.Stream]) {
-                                if ($value.Length -gt 2097152) { $allowed=$false;break }
-                                $bytes=New-Object byte[] ([int]$value.Length)
-                                $position=$value.Position;$value.Position=0
-                                [void]$value.Read($bytes,0,$bytes.Length);$value.Position=$position
-                                $value=[System.IO.MemoryStream]::new($bytes)
-                            }
-                            if ($value -is [string] -and $value.Length -gt 2097152) { $allowed=$false;break }
-                            if ($value -is [byte[]]) {
-                                if ($value.Length -gt 2097152) { $allowed=$false;break }
-                                $value=$value.Clone()
-                            } elseif ($value -is [System.Drawing.Image]) {
-                                $value=$value.Clone()
-                            } elseif ($value -isnot [string] -and $value -isnot [System.IO.MemoryStream] -and $value -isnot [int] -and $value -isnot [long] -and $value -isnot [string[]]) {
-                                $allowed=$false;break
-                            }
-                            $snapshot.SetData($format,$false,$value);$hadClipboard=$true
-                        }
-                    }
-                }
-                if ($allowed) {
-                    $beforeCopy=[LandmakerWindowReader]::GetClipboardSequenceNumber()
-                    $copyResult=[LandmakerWindowReader]::CopyList([IntPtr]$script:target.Current.NativeWindowHandle)
-                    if ($copyResult -eq 'copied') {
-                        $copiedSequence=[LandmakerWindowReader]::GetClipboardSequenceNumber()
-                        $copiedText=[System.Windows.Forms.Clipboard]::GetText()
-                        if ($copiedText.Trim()) { $candidates.Add($copiedText) }
-                        $notes.Add([ordered]@{type='KakaoChatList';class='EVA_VH_ListControl_Dblclk';method='Ctrl+A/C';textLength=$copiedText.Length})
-                    }
-                } else { $copyResult='clipboard_in_use' }
-            } catch { $copyResult='clipboard_error: '+$_.Exception.Message }
-            finally {
-                if (-not $copiedSequence -and $beforeCopy -and [LandmakerWindowReader]::GetClipboardSequenceNumber() -ne $beforeCopy -and [LandmakerWindowReader]::OwnsClipboard([IntPtr]$script:target.Current.NativeWindowHandle)) {
-                    $copiedSequence=[LandmakerWindowReader]::GetClipboardSequenceNumber()
-                }
-                if ($copiedSequence -and [LandmakerWindowReader]::GetClipboardSequenceNumber() -eq $copiedSequence -and [LandmakerWindowReader]::OwnsClipboard([IntPtr]$script:target.Current.NativeWindowHandle)) {
-                    try {
-                        if ($hadClipboard) { [System.Windows.Forms.Clipboard]::SetDataObject($snapshot,$true) }
-                        else { [System.Windows.Forms.Clipboard]::Clear() }
-                    } catch { $copyResult+='; clipboard_restore_failed' }
-                }
-            }
-        }
+        $candidates.Add($export.raw)
+        $notes=@([ordered]@{type='KakaoExport';method='Ctrl+S / UIAutomation Save';textLength=$export.raw.Length})
+        $copyResult='exported'
         foreach ($candidate in $candidates) {
             if ($script:lastRawHash -and (Hash-Text $candidate) -eq $script:lastRawHash) {
+                Commit-Export $export.path $folder
                 $status.Text='확인 '+(Get-Date -Format 'HH:mm:ss')+' · 새 대화 대기 중'
                 return
             }
@@ -302,7 +329,7 @@ $read = {
             $items=Read-Messages $raw $script:selectedRoom
             if ($items.Count -gt $bestItems.Count) { $best=$raw;$bestItems=$items }
         }
-        $script:diagnostic=[ordered]@{version='3.1';copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
+        $script:diagnostic=[ordered]@{version='4-export';copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
         if (-not $bestItems.Count) {
             if ($copyResult -in @('busy','clipboard_in_use')) {
                 $status.Text='다른 작업의 입력 또는 클립보드 사용 중 · 다음 확인 때 다시 읽습니다.'
@@ -314,6 +341,7 @@ $read = {
             $status.Text='대화 읽기 실패 · 아래 진단 결과가 표시됩니다. 읽기 진단 저장을 눌러 결과를 보내주세요.'
             return
         }
+        Commit-Export $export.path $folder
         $rawHash=Hash-Text $best
         if ($rawHash -eq $script:lastRawHash) { return }
         $preview.Text=$best.Substring([Math]::Max(0,$best.Length-8000))
@@ -334,17 +362,22 @@ $read = {
         } finally { $writer.Dispose() }
         $script:lastRawHash=$rawHash
         $status.Text='확인 '+(Get-Date -Format 'HH:mm:ss')+' · 새 대화 '+$added+'건 PC 보관 · 랜드메이커에서 자동수집 파일을 연결하세요.'
-    } catch { $status.Text='읽기 대기 · 업무방 창이 열려 있는지 확인하세요. '+$_.Exception.Message }
+    } catch {
+        $timer.Stop();$script:collecting=$false
+        $start.Enabled=$true;$stop.Enabled=$false;$reload.Enabled=$true;$room.Enabled=$true;$windows.Enabled=$true
+        $status.Text='수집 중지 · '+$_.Exception.Message
+    } finally { $script:reading=$false }
 }
 $timer.Add_Tick($read)
 $start.Add_Click({
     if (-not $windows.SelectedItem -or -not $room.Text.Trim()) { $status.Text='업무방과 보관할 이름을 선택하세요.'; return }
+    $script:collecting=$true;$script:nextExport=[DateTime]::MinValue
     $script:target=$windows.SelectedItem.Element; $script:selectedRoom=$room.Text.Trim(); $script:lastRawHash=''
     $start.Enabled=$false; $stop.Enabled=$true; $reload.Enabled=$false; $room.Enabled=$false; $windows.Enabled=$false
     & $read; if ($stop.Enabled) { $timer.Start() }
 })
-$stop.Add_Click({ $timer.Stop();$start.Enabled=$true;$stop.Enabled=$false;$reload.Enabled=$true;$room.Enabled=$true;$windows.Enabled=$true;$status.Text='자동수집을 중지했습니다. 보관한 대화는 파일에 남아 있습니다.' })
+$stop.Add_Click({ $script:collecting=$false;$timer.Stop();$start.Enabled=$true;$stop.Enabled=$false;$reload.Enabled=$true;$room.Enabled=$true;$windows.Enabled=$true;$status.Text='자동수집을 중지했습니다. 보관한 대화는 파일에 남아 있습니다.' })
 $open.Add_Click({ Start-Process explorer.exe -ArgumentList @($folder) })
-$form.Add_FormClosing({$timer.Stop();$timer.Dispose()})
+$form.Add_FormClosing({$script:collecting=$false;$timer.Stop();$timer.Dispose()})
 $form.Add_Shown({$reload.PerformClick()})
 [void]$form.ShowDialog()

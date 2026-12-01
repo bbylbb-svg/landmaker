@@ -4,6 +4,7 @@ on:
     paths:
       - 'pc-kakao/**'
       - 'tests/kakao-live.test.cjs'
+      - 'tests/kakao-export.test.ps1'
       - '.github/workflows/kakao-live-check.yml'
   workflow_dispatch:
 permissions:
@@ -37,6 +38,9 @@ jobs:
           $rawCR="2026년 12월 1일"+[char]13+"[직원] [오후 1:00] 첫 글"+[char]13+"[직원] [오후 1:01] 둘째 글"
           if ((Read-Messages $rawCR '시험 업무방').Count -ne 2) { throw 'CR-only messages must be preserved' }
           if ((Hash-Text '대화') -ne (Hash-Text '대화')) { throw 'Unstable message key' }
+      - name: Validate export file completion and snapshots
+        shell: pwsh
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/kakao-export.test.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
