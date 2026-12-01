@@ -2,6 +2,53 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class LandmakerWindowReader {
+    public sealed class Part {
+        public string ClassName;
+        public string Text;
+        public bool InputSkipped;
+    }
+    private delegate bool EnumProc(IntPtr h, IntPtr p);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr h, EnumProc callback, IntPtr p);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder text, int count);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr GetLength(IntPtr h, uint m, UIntPtr w, IntPtr p, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr GetText(IntPtr h, uint m, UIntPtr w, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+    public static List<Part> Read(IntPtr parent) {
+        var parts = new List<Part>();
+        var watch = Stopwatch.StartNew();
+        EnumChildWindows(parent, delegate(IntPtr h, IntPtr unused) {
+            if (parts.Count >= 100 || watch.ElapsedMilliseconds > 1500) return false;
+            var name = new StringBuilder(256);
+            GetClassName(h, name, name.Capacity);
+            string cls = name.ToString();
+            bool editable = cls.IndexOf("edit",StringComparison.OrdinalIgnoreCase) >= 0 && (GetWindowLong(h,-16) & 0x800) == 0;
+            var part = new Part {ClassName=cls,Text="",InputSkipped=editable};
+            parts.Add(part);
+            if (editable) return true;
+            UIntPtr size;
+            if (GetLength(h,14,UIntPtr.Zero,IntPtr.Zero,2,150,out size) == IntPtr.Zero) return true;
+            int length = (int)Math.Min(size.ToUInt64(),200000UL);
+            if (length <= 0) return true;
+            var text = new StringBuilder(length+1);
+            UIntPtr read;
+            if (GetText(h,13,new UIntPtr((uint)text.Capacity),text,2,150,out read) != IntPtr.Zero) part.Text=text.ToString();
+            return true;
+        },IntPtr.Zero);
+        return parts;
+    }
+}
+'@
+
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $folder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'LandmakerKakao'
 [void][System.IO.Directory]::CreateDirectory($folder)
@@ -37,7 +84,7 @@ function Read-Messages([string]$raw, [string]$room) {
     return ,$items
 }
 $form = New-Object System.Windows.Forms.Form
-$form.Text = '랜드메이커 카톡 자동수집 시험판'
+$form.Text = '랜드메이커 카톡 자동수집 시험판 v2'
 $form.Size = New-Object System.Drawing.Size(820, 590)
 $form.StartPosition = 'CenterScreen'
 $intro = New-Object System.Windows.Forms.Label
@@ -57,6 +104,17 @@ $stop = New-Object System.Windows.Forms.Button
 $stop.Text = '중지'; $stop.Enabled = $false; $stop.SetBounds(205,155,100,36); $form.Controls.Add($stop)
 $open = New-Object System.Windows.Forms.Button
 $open.Text = '보관 폴더 열기'; $open.SetBounds(320,155,175,36); $form.Controls.Add($open)
+$diagnose = New-Object System.Windows.Forms.Button
+$diagnose.Text='읽기 진단 저장';$diagnose.SetBounds(510,155,175,36);$form.Controls.Add($diagnose)
+$diagnose.Add_Click({
+    if ($null -eq $script:diagnostic) { $status.Text='먼저 업무방을 선택하고 자동수집 시작을 누르세요.';return }
+    $dialog=New-Object System.Windows.Forms.SaveFileDialog
+    $dialog.Filter='JSON (*.json)|*.json';$dialog.FileName='landmaker-kakao-diagnostic.json'
+    if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        $script:diagnostic | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $dialog.FileName -Encoding UTF8
+        $status.Text='읽기 진단을 저장했습니다. 이 JSON을 보내주시면 실제 창 구조를 확인할 수 있습니다.'
+    }
+})
 $status = New-Object System.Windows.Forms.Label
 $status.Text = '실제 카톡에서 대화 읽기 가능 여부를 먼저 확인합니다.'; $status.SetBounds(15,205,760,50); $form.Controls.Add($status)
 $pathLabel = New-Object System.Windows.Forms.TextBox
@@ -65,6 +123,7 @@ $preview = New-Object System.Windows.Forms.TextBox
 $preview.Multiline=$true; $preview.ReadOnly=$true; $preview.ScrollBars='Both'; $preview.SetBounds(15,305,760,200); $form.Controls.Add($preview)
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 10000
+$script:diagnostic=$null
 $script:target = $null; $script:selectedRoom = ''; $script:lastRawHash = ''
 $reload.Add_Click({
     $windows.Items.Clear()
@@ -81,22 +140,50 @@ $windows.Add_SelectedIndexChanged({ if ($windows.SelectedItem) { $room.Text=$win
 $read = {
     if ($null -eq $script:target) { return }
     try {
-        $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty,$true)
-        $nodes=$script:target.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
-        $best=''; $bestItems=@()
-        for ($i=0;$i -lt [Math]::Min($nodes.Count,50);$i++) {
-            $node=$nodes.Item($i)
-            if ($node.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { continue }
+        $candidates=[System.Collections.Generic.List[string]]::new()
+        $notes=[System.Collections.Generic.List[object]]::new()
+        $all=$script:target.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $names=[System.Collections.Generic.List[string]]::new()
+        for ($i=0;$i -lt [Math]::Min($all.Count,300);$i++) {
+            $node=$all.Item($i)
             try {
-                $pattern=$node.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
-                $raw=$pattern.DocumentRange.GetText(200000)
-                $items=Read-Messages $raw $script:selectedRoom
-                if ($items.Count -gt $bestItems.Count) { $best=$raw; $bestItems=$items }
+                if ($node.Current.IsPassword) { continue }
+                $type=$node.Current.ControlType
+                if ($type -eq [System.Windows.Automation.ControlType]::Edit) { continue }
+                $info=[ordered]@{type=$type.ProgrammaticName;class=$node.Current.ClassName;textLength=0;method='none'}
+                $pattern=$null
+                if ($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                    $raw=$pattern.DocumentRange.GetText(200000)
+                    if ($raw.Trim()) { $candidates.Add($raw); $info.textLength=$raw.Length; $info.method='TextPattern' }
+                }
+                $pattern=$null
+                if ($node.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and $pattern.Current.IsReadOnly) {
+                    $raw=$pattern.Current.Value
+                    if ($raw -and $raw.Trim()) { $candidates.Add($raw); $info.textLength=[Math]::Max($info.textLength,$raw.Length);$info.method+=' ValuePattern' }
+                }
+                if ($type -eq [System.Windows.Automation.ControlType]::Text -and $node.Current.Name) { $names.Add($node.Current.Name) }
+                $notes.Add($info)
             } catch {}
         }
+        if ($names.Count) { $candidates.Add(($names -join [Environment]::NewLine)) }
+        $nativeParts=[LandmakerWindowReader]::Read([IntPtr]$script:target.Current.NativeWindowHandle)
+        foreach ($part in $nativeParts) {
+            $notes.Add([ordered]@{type='Win32';class=$part.ClassName;textLength=$part.Text.Length;inputSkipped=$part.InputSkipped;method='WM_GETTEXT'})
+            if ($part.Text.Trim()) { $candidates.Add($part.Text) }
+        }
+        $best='';$bestItems=@();$longest=''
+        foreach ($raw in ($candidates | Select-Object -Unique)) {
+            if ($raw.Length -gt $longest.Length) { $longest=$raw }
+            $items=Read-Messages $raw $script:selectedRoom
+            if ($items.Count -gt $bestItems.Count) { $best=$raw;$bestItems=$items }
+        }
+        $script:diagnostic=[ordered]@{version=2;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
         if (-not $bestItems.Count) {
-            $status.Text='대화 형식을 읽지 못했습니다. 이 PC에서는 자동수집을 확인하지 못했어요. 기존 TXT 가져오기를 이용할 수 있습니다.'
-            $preview.Text=''; return
+            $timer.Stop()
+            $start.Enabled=$true;$stop.Enabled=$false;$reload.Enabled=$true;$room.Enabled=$true;$windows.Enabled=$true
+            $preview.Text=($script:diagnostic | ConvertTo-Json -Depth 6)
+            $status.Text='대화 읽기 실패 · 아래 진단 결과가 표시됩니다. 읽기 진단 저장을 눌러 결과를 보내주세요.'
+            return
         }
         $rawHash=Hash-Text $best
         if ($rawHash -eq $script:lastRawHash) { return }
@@ -125,7 +212,7 @@ $start.Add_Click({
     if (-not $windows.SelectedItem -or -not $room.Text.Trim()) { $status.Text='업무방과 보관할 이름을 선택하세요.'; return }
     $script:target=$windows.SelectedItem.Element; $script:selectedRoom=$room.Text.Trim(); $script:lastRawHash=''
     $start.Enabled=$false; $stop.Enabled=$true; $reload.Enabled=$false; $room.Enabled=$false; $windows.Enabled=$false
-    & $read; $timer.Start()
+    & $read; if ($stop.Enabled) { $timer.Start() }
 })
 $stop.Add_Click({ $timer.Stop();$start.Enabled=$true;$stop.Enabled=$false;$reload.Enabled=$true;$room.Enabled=$true;$windows.Enabled=$true;$status.Text='자동수집을 중지했습니다. 보관한 대화는 파일에 남아 있습니다.' })
 $open.Add_Click({ Start-Process explorer.exe -ArgumentList @($folder) })

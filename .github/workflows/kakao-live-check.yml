@@ -24,6 +24,8 @@ jobs:
           }
           $tokens=$null; $errors=$null
           $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'pc-kakao/LandmakerKakao.ps1'),[ref]$tokens,[ref]$errors)
+          $native=$ast.FindAll({param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-Type' -and $node.Extent.Text -like '*-TypeDefinition*'},$true)
+          foreach ($command in $native) { . ([scriptblock]::Create($command.Extent.Text)) }
           $functions=$ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true)
           foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
           $utf8=New-Object System.Text.UTF8Encoding($false)
