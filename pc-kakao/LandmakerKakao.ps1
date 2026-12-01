@@ -49,11 +49,12 @@ public static class LandmakerWindowReader {
         },IntPtr.Zero);
         return result;
     }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern bool PostMessage(IntPtr h,uint message,UIntPtr w,IntPtr p);
     private static bool Key(IntPtr h,uint message,int key,int scan,bool up) {
-        UIntPtr result;
         int flags=1|(scan<<16);
         if(up)flags|=unchecked((int)0xC0000000);
-        return GetLength(h,message,new UIntPtr((uint)key),new IntPtr(flags),2,300,out result)!=IntPtr.Zero;
+        return PostMessage(h,message,new UIntPtr((uint)key),new IntPtr(flags));
     }
     public static string CopyList(IntPtr root) {
         if(root==IntPtr.Zero)return "missing_window";
@@ -77,7 +78,14 @@ public static class LandmakerWindowReader {
             uint before=GetClipboardSequenceNumber();
             if(!Key(list,0x100,65,0x1E,false)||!Key(list,0x101,65,0x1E,true)||
                !Key(list,0x100,67,0x2E,false)||!Key(list,0x101,67,0x2E,true))return "send_failed";
-            return GetClipboardSequenceNumber()!=before&&OwnsClipboard(root)?"copied":"clipboard_unchanged";
+            // Posted keys must pass through the target message loop before Ctrl is restored.
+            // This is a bounded wait; it does not activate or focus another window.
+            var wait=Stopwatch.StartNew();
+            while(wait.ElapsedMilliseconds<800) {
+                if(GetClipboardSequenceNumber()!=before&&OwnsClipboard(root))return "copied";
+                System.Threading.Thread.Sleep(10);
+            }
+            return "clipboard_unchanged";
         } finally {
             SetKeyboardState(saved);
             if(attached)AttachThreadInput(current,target,false);
