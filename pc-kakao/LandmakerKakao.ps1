@@ -146,7 +146,7 @@ function Read-Messages([string]$raw, [string]$room) {
     return ,$items
 }
 $form = New-Object System.Windows.Forms.Form
-$form.Text = '랜드메이커 카톡 자동수집 시험판 v3'
+$form.Text = '랜드메이커 카톡 자동수집 시험판 v3.1'
 $form.Size = New-Object System.Drawing.Size(820, 630)
 $form.StartPosition = 'CenterScreen'
 $intro = New-Object System.Windows.Forms.Label
@@ -245,7 +245,6 @@ $read = {
                 $original=[System.Windows.Forms.Clipboard]::GetDataObject()
                 if ($null -ne $original) {
                     foreach ($format in $original.GetFormats($false)) {
-                        if ($format -notin @('UnicodeText','Text','OEMText','System.String','Locale','HTML Format','Rich Text Format')) { $allowed=$false;break }
                         $value=$original.GetData($format,$false)
                         if ($null -ne $value) {
                             if ($value -is [System.IO.Stream]) {
@@ -256,6 +255,14 @@ $read = {
                                 $value=[System.IO.MemoryStream]::new($bytes)
                             }
                             if ($value -is [string] -and $value.Length -gt 2097152) { $allowed=$false;break }
+                            if ($value -is [byte[]]) {
+                                if ($value.Length -gt 2097152) { $allowed=$false;break }
+                                $value=$value.Clone()
+                            } elseif ($value -is [System.Drawing.Image]) {
+                                $value=$value.Clone()
+                            } elseif ($value -isnot [string] -and $value -isnot [System.IO.MemoryStream] -and $value -isnot [int] -and $value -isnot [long] -and $value -isnot [string[]]) {
+                                $allowed=$false;break
+                            }
                             $snapshot.SetData($format,$false,$value);$hadClipboard=$true
                         }
                     }
@@ -295,7 +302,7 @@ $read = {
             $items=Read-Messages $raw $script:selectedRoom
             if ($items.Count -gt $bestItems.Count) { $best=$raw;$bestItems=$items }
         }
-        $script:diagnostic=[ordered]@{version=3;copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
+        $script:diagnostic=[ordered]@{version='3.1';copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
         if (-not $bestItems.Count) {
             if ($copyResult -in @('busy','clipboard_in_use')) {
                 $status.Text='다른 작업의 입력 또는 클립보드 사용 중 · 다음 확인 때 다시 읽습니다.'
