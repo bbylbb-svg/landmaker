@@ -39,7 +39,7 @@ jobs:
           if ((Hash-Text '대화') -ne (Hash-Text '대화')) { throw 'Unstable message key' }
       - name: Verify queued key delivery on Windows
         shell: pwsh
-        run: ./tests/kakao-key-delivery.ps1
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests/kakao-key-delivery.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
