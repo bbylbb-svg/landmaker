@@ -84,6 +84,31 @@ public static class LandmakerWindowReader {
         }
     }
 
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback,IntPtr unused);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h,StringBuilder text,int count);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h,uint command);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    public static IntPtr[] FindSaveDialogs(uint process,IntPtr root) {
+        var found=new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h,IntPtr unused) {
+            if(!IsWindowVisible(h))return true;
+            var cls=new StringBuilder(256);GetClassName(h,cls,cls.Capacity);
+            if(cls.ToString()!="#32770")return true;
+            var title=new StringBuilder(512);GetWindowText(h,title,title.Capacity);
+            string name=title.ToString().Trim();
+            if(name!="다른 이름으로 저장" && name!="Save As")return true;
+            uint pid;GetWindowThreadProcessId(h,out pid);
+            bool owned=false;
+            IntPtr owner=GetWindow(h,4);
+            for(int n=0;n<16 && owner!=IntPtr.Zero;n++) {
+                if(root!=IntPtr.Zero && owner==root){owned=true;break;}
+                owner=GetWindow(owner,4);
+            }
+            if(owned || (process!=0 && pid==process))found.Add(h);
+            return true;
+        },IntPtr.Zero);
+        return found.ToArray();
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     public static uint ForegroundProcess() {
@@ -156,12 +181,10 @@ function Read-Messages([string]$raw, [string]$room) {
     }
     return ,$items
 }
-function Find-ExportDialog([int]$processId) {
-    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$processId)
-    $roots=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)
-    foreach($node in $roots) {
-        if($node.Current.ClassName -eq '#32770' -and $node.Current.Name -match '^(다른 이름으로 저장|Save As)$') { return $node }
-    }
+function Find-ExportDialog([int]$processId,[IntPtr]$rootHandle) {
+    $handles=@([LandmakerWindowReader]::FindSaveDialogs([uint32]$processId,$rootHandle))
+    if($handles.Count -gt 1) { throw '카톡 저장창이 여러 개 열려 있습니다. 저장창을 닫고 다시 시작하세요.' }
+    if($handles.Count -eq 1) { return [System.Windows.Automation.AutomationElement]::FromHandle($handles[0]) }
     return $null
 }
 function Wait-ExportStep([int]$milliseconds) {
@@ -190,7 +213,7 @@ function Export-ChatText($target,[string]$directory) {
     $rootHandle=[IntPtr]$target.Current.NativeWindowHandle
     $processId=[int]$target.Current.ProcessId
     if((Get-Process -Id $processId).ProcessName -ne 'KakaoTalk') { throw '선택한 창이 카카오톡이 아닙니다.' }
-    if(Find-ExportDialog $processId) { throw '이미 열린 카톡 저장창을 먼저 닫아주세요.' }
+    if(Find-ExportDialog $processId $rootHandle) { throw '이미 열린 카톡 저장창을 먼저 닫아주세요.' }
     if(-not [LandmakerWindowReader]::ExportIdle()) { return $null }
     $previousWindow=[LandmakerWindowReader]::GetForegroundWindow()
     $shell=New-Object -ComObject WScript.Shell
@@ -202,9 +225,9 @@ function Export-ChatText($target,[string]$directory) {
     $dialog=$null
     while($null -eq $dialog -and [DateTime]::UtcNow -lt $deadline) {
         Wait-ExportStep 200
-        $dialog=Find-ExportDialog $processId
+        $dialog=Find-ExportDialog $processId $rootHandle
     }
-    if($null -eq $dialog) { throw '카톡 저장창이 열리지 않았습니다.' }
+    if($null -eq $dialog) { throw '열린 카톡 저장창을 감지하지 못했습니다.' }
     $editCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
     $edits=$dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,$editCondition)
     $fileEdits=@($edits | Where-Object { $_.Current.AutomationId -in @('1001','1148') })
@@ -230,7 +253,7 @@ function Export-ChatText($target,[string]$directory) {
         if($current -ne $signature) { $signature=$current;$stableSince=[DateTime]::UtcNow;continue }
         if($file.Length -eq 0 -or ([DateTime]::UtcNow-$stableSince).TotalSeconds -lt 2) { continue }
         # A save dialog still open means the export has not completed.
-        if(Find-ExportDialog $processId) { continue }
+        if(Find-ExportDialog $processId $rootHandle) { continue }
         try { $raw=Read-CompleteExport $path } catch [IO.IOException] { continue }
         if($raw) {
             # Restore the previous window only while Kakao still owns the foreground.
@@ -244,7 +267,7 @@ function Export-ChatText($target,[string]$directory) {
 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = '랜드메이커 카톡 자동수집 시험판 v4 · 대화 저장'
+$form.Text = '랜드메이커 카톡 자동수집 시험판 v4.1 · 대화 저장'
 $form.Size = New-Object System.Drawing.Size(820, 630)
 $form.StartPosition = 'CenterScreen'
 $intro = New-Object System.Windows.Forms.Label
@@ -329,7 +352,7 @@ $read = {
             $items=Read-Messages $raw $script:selectedRoom
             if ($items.Count -gt $bestItems.Count) { $best=$raw;$bestItems=$items }
         }
-        $script:diagnostic=[ordered]@{version='4-export';copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
+        $script:diagnostic=[ordered]@{version='4.1-export';copyResult=$copyResult;room=$script:selectedRoom;capturedAt=(Get-Date).ToUniversalTime().ToString('o');controls=$notes;candidateCount=$candidates.Count;candidateLength=$longest.Length;rawPreview=$longest.Substring(0,[Math]::Min(8000,$longest.Length));recognizedMessages=$bestItems.Count}
         if (-not $bestItems.Count) {
             if ($copyResult -in @('busy','clipboard_in_use')) {
                 $status.Text='다른 작업의 입력 또는 클립보드 사용 중 · 다음 확인 때 다시 읽습니다.'
