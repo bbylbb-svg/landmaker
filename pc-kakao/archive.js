@@ -25,7 +25,20 @@ async function linkRoom(scope,from,to){if(!from||!to||from===to)return;const db=
 function legacyMatches(existing,incoming){if(!incoming.length||existing.some(x=>x.room===incoming[0].room))return [];const wanted=new Set(incoming.map(x=>signature('',{...x,room:''}))),groups=new Map();for(const row of existing){if(!/^KakaoTalk[_-]\d{8}/i.test(row.room))continue;if(!groups.has(row.room))groups.set(row.room,[]);groups.get(row.room).push(row)}return [...groups.entries()].filter(([room,rows])=>{const matches=rows.filter(row=>wanted.has(signature('',{...row,room:''})));return new Set(matches.map(row=>signature('',{...row,room:''}))).size>=3&&matches.some(x=>x.text.length>=20)}).map(([room])=>room)}
 function detectRoom(text){for(const line of String(text||'').replace(/^\uFEFF/,'').split(/\r\n|\r|\n/).slice(0,10)){const m=line.trim().match(/^(.+?)\s*님과\s*카카오톡\s*대화\s*$/);if(m)return m[1].trim()}return ''}
 function signature(scope,row){return JSON.stringify([scope,String(row.room||'').normalize('NFC').trim(),row.date||'',timeKey(row.time)||row.time||'',String(row.author||'').normalize('NFC').trim(),String(row.text||'').replace(/\r\n?/g,'\n').replace(/\n+$/,'')])}
-async function put(scope,rows){const previous=await list(scope),existing=new Map(),ordinals=new Map();for(const row of previous){const k=signature(scope,row);if(!ordinals.has(k))ordinals.set(k,new Set());ordinals.get(k).add(Number.isInteger(row.occurrence)?row.occurrence:existing.get(k)||0);existing.set(k,(existing.get(k)||0)+1)}const occurrence=new Map(),items=[];let duplicateCount=0;for(const row of rows){const sig=signature(scope,row),n=Number.isInteger(row.occurrence)?row.occurrence:occurrence.get(sig)||0;occurrence.set(sig,n+1);if(Number.isInteger(row.occurrence)?ordinals.get(sig)?.has(n):n<(existing.get(sig)||0)){duplicateCount++;continue}const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sig+'|'+n)),id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');items.push({...row,id,scope,occurrence:n,importedAt:new Date().toISOString()})}if(items.length){const db=await openStore();await new Promise((resolve,reject)=>{const tx=db.transaction('messages','readwrite');for(const x of items)tx.objectStore('messages').put(x);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close()}return {newCount:items.length,duplicateCount,totalInput:rows.length,items}}
+function mergeKnownRows(scope,...groups){
+ const out=new Map();
+ for(const group of groups){
+  const counts=new Map();
+  for(const row of group){
+   const sig=signature(scope,row),n=Number.isInteger(row.occurrence)?row.occurrence:counts.get(sig)||0;
+   counts.set(sig,n+1);
+   const key=sig+'|'+n;
+   if(!out.has(key))out.set(key,row);
+  }
+ }
+ return [...out.values()];
+}
+async function put(scope,rows,knownRows=[]){const previous=mergeKnownRows(scope,await list(scope),knownRows),existing=new Map(),ordinals=new Map();for(const row of previous){const k=signature(scope,row);if(!ordinals.has(k))ordinals.set(k,new Set());ordinals.get(k).add(Number.isInteger(row.occurrence)?row.occurrence:existing.get(k)||0);existing.set(k,(existing.get(k)||0)+1)}const occurrence=new Map(),items=[];let duplicateCount=0;for(const row of rows){const sig=signature(scope,row),n=Number.isInteger(row.occurrence)?row.occurrence:occurrence.get(sig)||0;occurrence.set(sig,n+1);if(Number.isInteger(row.occurrence)?ordinals.get(sig)?.has(n):n<(existing.get(sig)||0)){duplicateCount++;continue}const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sig+'|'+n)),id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');items.push({...row,id,scope,occurrence:n,importedAt:new Date().toISOString()})}if(items.length){const db=await openStore();await new Promise((resolve,reject)=>{const tx=db.transaction('messages','readwrite');for(const x of items)tx.objectStore('messages').put(x);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close()}return {newCount:items.length,duplicateCount,totalInput:rows.length,items}}
 
 async function kakaoSharedRows(rows){
  const counts=new Map();
@@ -272,8 +285,8 @@ async function storePreview(){
  const button=$('[data-kakao-save]'),file=$('[data-kakao-file]');
  button.disabled=true;file.disabled=true;
  try{
-  const result=await put(scope,preview);
-  rows=await list(scope);
+  const result=await put(scope,preview,cloud?rows:[]);
+  rows=mergeKnownRows(scope,rows,await list(scope));
   if(result.newCount){
    $('[data-kakao-query]').value='';$('[data-kakao-room-filter]').value='';$('[data-kakao-author-filter]').value='';
    completedOnly=false;$('[data-kakao-completed]').textContent='입력완료만 보기';$('[data-kakao-completed]').setAttribute('aria-pressed','false');
@@ -405,6 +418,6 @@ try{
  if(cloud)cloudStatus('공용 대화 확인 중…');
  if(startCloudSync)void startCloudSync();else await refresh();const receipt=JSON.parse(localStorage.getItem('landmaker-kakao-receipt-'+scope)||'null');if(receipt)$('[data-kakao-receipt]').textContent=receipt.message}catch(e){status('카톡 보관함 열기 실패: '+e.message)}
 }
-const api={readUploadFile,parse,normal,timeKey,view,kakaoCloud,list,put,detectRoom,signature,linkRoom,legacyMatches};if(typeof module!=='undefined'&&module.exports)module.exports=api;if(root)root.LMKakaoArchive=api;
+const api={mergeKnownRows,readUploadFile,parse,normal,timeKey,view,kakaoCloud,list,put,detectRoom,signature,linkRoom,legacyMatches};if(typeof module!=='undefined'&&module.exports)module.exports=api;if(root)root.LMKakaoArchive=api;
 })(typeof window==='undefined'?null:window);
 

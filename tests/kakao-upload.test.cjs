@@ -57,3 +57,21 @@ test('manual uploads repeat safely, reveal new rows and preserve checks/bookmark
   assert.notEqual(host.querySelector('[data-kakao-bookmark-select]').textContent,'저장한 북마크 없음');
  }finally{w.close();}
 });
+
+test('shared-only history is deduplicated and remains visible when new local rows arrive',async()=>{
+ const scope='shared-history-test';
+ global.indexedDB=indexedDB;
+ const base={room:'공유방',date:'2026-12-01',time:'오후 1:00',author:'직원',text:'같은 글'};
+ const shared=[{...base,id:'shared-a',cloudId:'shared-a'},{...base,id:'shared-b',cloudId:'shared-b'}];
+ const fresh={...base,text:'새 글'};
+ const result=await api.put(scope,[base,base,fresh],shared);
+ assert.equal(result.newCount,1);
+ assert.equal(result.duplicateCount,2);
+ const combined=api.mergeKnownRows(scope,shared,await api.list(scope));
+ assert.equal(combined.length,3);
+ assert.equal(combined[0].id,'shared-a');
+ assert.equal(combined[1].id,'shared-b');
+ const again=await api.put(scope,[base,base,fresh],combined);
+ assert.equal(again.newCount,0);
+ assert.equal(again.duplicateCount,3);
+});
