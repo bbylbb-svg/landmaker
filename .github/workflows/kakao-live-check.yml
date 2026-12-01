@@ -1,0 +1,45 @@
+name: Kakao live reader checks
+on:
+  push:
+    paths:
+      - 'pc-kakao/**'
+      - 'tests/kakao-live.test.cjs'
+      - '.github/workflows/kakao-live-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-reader:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell and parser
+        shell: pwsh
+        run: |
+          foreach ($path in @('pc-kakao/LandmakerKakao.ps1','pc-kakao/Install.ps1')) {
+            $tokens=$null; $errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path),[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          $tokens=$null; $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'pc-kakao/LandmakerKakao.ps1'),[ref]$tokens,[ref]$errors)
+          $functions=$ast.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true)
+          foreach ($definition in $functions) { . ([scriptblock]::Create($definition.Extent.Text)) }
+          $utf8=New-Object System.Text.UTF8Encoding($false)
+          $raw="2026년 12월 1일"+[Environment]::NewLine+"[직원] [오후 1:00] 첫 글"+[Environment]::NewLine+"[직원] [오후 1:01] 둘째 글"
+          $items=Read-Messages $raw '시험 업무방'
+          if ($items.Count -ne 2 -or $items[0].text -ne '첫 글') { throw 'Kakao text parser failed' }
+          if ((Read-Messages '메시지를 입력하세요' '시험 업무방').Count -ne 0) { throw 'Input field must not become a message' }
+          if ((Hash-Text '대화') -ne (Hash-Text '대화')) { throw 'Unstable message key' }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test dependencies
+        shell: pwsh
+        run: npm install --prefix "$env:RUNNER_TEMP/lm-live-tests" jsdom fake-indexeddb --no-audit --no-fund
+      - name: Test file checkpoint and retry
+        shell: pwsh
+        run: |
+          $env:NODE_PATH="$env:RUNNER_TEMP/lm-live-tests/node_modules"
+          node --test tests/kakao-live.test.cjs

@@ -9,7 +9,7 @@ async function linkRoom(scope,from,to){if(!from||!to||from===to)return;const db=
 function legacyMatches(existing,incoming){if(!incoming.length||existing.some(x=>x.room===incoming[0].room))return [];const wanted=new Set(incoming.map(x=>signature('',{...x,room:''}))),groups=new Map();for(const row of existing){if(!/^KakaoTalk[_-]\d{8}/i.test(row.room))continue;if(!groups.has(row.room))groups.set(row.room,[]);groups.get(row.room).push(row)}return [...groups.entries()].filter(([room,rows])=>{const matches=rows.filter(row=>wanted.has(signature('',{...row,room:''})));return new Set(matches.map(row=>signature('',{...row,room:''}))).size>=3&&matches.some(x=>x.text.length>=20)}).map(([room])=>room)}
 function detectRoom(text){for(const line of String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/).slice(0,10)){const m=line.trim().match(/^(.+?)\s*님과\s*카카오톡\s*대화\s*$/);if(m)return m[1].trim()}return ''}
 function signature(scope,row){return JSON.stringify([scope,String(row.room||'').normalize('NFC').trim(),row.date||'',timeKey(row.time)||row.time||'',String(row.author||'').normalize('NFC').trim(),String(row.text||'').replace(/\r\n?/g,'\n').replace(/\n+$/,'')])}
-async function put(scope,rows){const previous=await list(scope),existing=new Map();for(const row of previous){const k=signature(scope,row);existing.set(k,(existing.get(k)||0)+1)}const occurrence=new Map(),items=[];let duplicateCount=0;for(const row of rows){const sig=signature(scope,row),n=occurrence.get(sig)||0;occurrence.set(sig,n+1);if(n<(existing.get(sig)||0)){duplicateCount++;continue}const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sig+'|'+n)),id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');items.push({...row,id,scope,occurrence:n,importedAt:new Date().toISOString()})}if(items.length){const db=await openStore();await new Promise((resolve,reject)=>{const tx=db.transaction('messages','readwrite');for(const x of items)tx.objectStore('messages').put(x);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close()}return {newCount:items.length,duplicateCount,totalInput:rows.length,items}}
+async function put(scope,rows){const previous=await list(scope),existing=new Map(),ordinals=new Map();for(const row of previous){const k=signature(scope,row);if(!ordinals.has(k))ordinals.set(k,new Set());ordinals.get(k).add(Number.isInteger(row.occurrence)?row.occurrence:existing.get(k)||0);existing.set(k,(existing.get(k)||0)+1)}const occurrence=new Map(),items=[];let duplicateCount=0;for(const row of rows){const sig=signature(scope,row),n=Number.isInteger(row.occurrence)?row.occurrence:occurrence.get(sig)||0;occurrence.set(sig,n+1);if(Number.isInteger(row.occurrence)?ordinals.get(sig)?.has(n):n<(existing.get(sig)||0)){duplicateCount++;continue}const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sig+'|'+n)),id=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');items.push({...row,id,scope,occurrence:n,importedAt:new Date().toISOString()})}if(items.length){const db=await openStore();await new Promise((resolve,reject)=>{const tx=db.transaction('messages','readwrite');for(const x of items)tx.objectStore('messages').put(x);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close()}return {newCount:items.length,duplicateCount,totalInput:rows.length,items}}
 
 async function kakaoSharedRows(rows){
  const counts=new Map();
@@ -42,7 +42,98 @@ function kakaoCloud(){
   }
  };
 }
-async function view(host,scope='직원',openMessage,cloud=null){host.innerHTML=`<section class="panel"><h2>PC 카톡 · 업무대화 보관</h2>${cloud?`<p>새로 가져온 업무방 대화는 직원 공용으로 저장되며 자동 동기화됩니다. 입력확인과 북마크는 이보배 계정에서만 수정할 수 있습니다.</p><div class="row"><button type="button" data-cloud-reload>공용 대화 새로고침</button><button type="button" class="alt" data-cloud-publish>이 PC의 기존 업무대화 공유</button><small role="status" data-cloud-status></small></div>`:''}<section data-kakao-upload-top aria-label="카톡 파일 추가" style="border:1px solid #cce1e3;border-radius:8px;padding:12px;margin-bottom:14px"><label>업무방 이름<input data-kakao-room placeholder="원문에서 자동 인식 · 없으면 기존 업무방 이름 입력" list="lmKakaoRoomNames"></label><datalist id="lmKakaoRoomNames" data-kakao-room-names></datalist><div data-kakao-filename-guide style="padding:12px;border:1px solid #9bc5c5;border-radius:8px;background:#eff8f7;margin:12px 0"><b>광장/지인 단톡방 TXT 파일명 안내</b><p>파일 이름을 아래와 같이 바꾼 뒤 올려주세요. 날짜는 넣지 않고, 매번 같은 파일명을 사용하세요.</p><div class="row"><input type="text" data-kakao-filename readonly aria-label="복사용 카톡 파일명" value="광장지인_업무단톡방.txt" style="max-width:340px;user-select:text"><button type="button" data-kakao-copy-filename>파일명 복사</button></div><small data-kakao-copy-status role="status">파일명을 마우스로 선택해서 복사할 수도 있습니다.</small></div><label>카카오톡 내보내기 TXT / 점검 결과 JSON<input type="file" data-kakao-file accept=".txt,.json"></label><button type="button" class="alt" data-kakao-refresh>카톡 내용 새로고침</button><p class="muted">파일을 선택하면 같은 업무방에 새 대화만 자동으로 추가합니다. 파일명은 위 안내대로 통일해주세요.</p><p data-kakao-preview-status role="status"></p><div data-kakao-legacy hidden style="padding:12px;border:1px solid #b7d0d5"><p>같은 대화가 들어 있는 기존 파일명 방을 찾았습니다. 같은 업무방인지 확인하고 연결하면 원문을 지우지 않고 중복 표시를 줄일 수 있습니다.</p><div data-kakao-legacy-options></div><button type="button" data-kakao-link-rooms>선택한 기존 방 연결 후 보관</button><button type="button" class="alt" data-kakao-separate>별도 방으로 보관</button></div></section><section data-kakao-search-area aria-label="보관 대화 검색"><div data-kakao-fixed-tools aria-label="북마크 및 대화 검색" style="position:sticky;top:0;z-index:5;background:#fff;padding-bottom:2px;box-shadow:0 4px 8px #173d4412"><div data-kakao-bookmark-bar style="background:#eaf6f5;border:1px solid #90bdc3;border-radius:8px;padding:12px"><b>대화 북마크 · 여러 개 저장</b><p data-kakao-bookmark-label>아직 북마크가 없습니다. 입력을 마친 대화에서 ‘여기까지 입력’을 누르세요.</p><select data-kakao-bookmark-select aria-label="저장한 북마크 선택" style="max-width:100%;margin-bottom:8px"><option value="">저장한 북마크 없음</option></select><button type="button" data-kakao-bookmark-go disabled>북마크로 이동 · 이어서 입력</button> <button type="button" class="alt" data-kakao-bookmark-clear disabled>북마크 해제</button></div><div class="row"><input data-kakao-query type="search" placeholder="지번 · 업체명 · 전화번호 · 대화내용 검색" aria-label="카톡 대화 검색" style="min-width:280px;flex:1"><select data-kakao-author-filter aria-label="작성자 선택"><option value="">전체 작성자</option></select><select data-kakao-room-filter aria-label="업무방 선택"><option value="">전체 업무방</option></select><button type="button" data-kakao-find>검색</button><button type="button" class="alt" data-kakao-completed aria-pressed="false">입력완료만 보기</button><button type="button" data-kakao-backup>카톡자료 백업</button></div></div><p data-kakao-status role="status"></p><p data-kakao-receipt role="status" style="color:#075c60;font-weight:700"></p><div data-kakao-results></div><div class="row"><button type="button" data-kakao-prev>위쪽 대화 더 보기</button><button type="button" data-kakao-next>아래쪽 대화 더 보기</button></div></section><hr><details data-kakao-import><summary>가져온 파일 원문 / 연결 확인 (읽기 전용)</summary><p>파일을 선택하면 원문 그대로 자동 보관하고, 이미 보관된 대화는 제외해 새 대화만 추가합니다. 원문은 수정할 수 없습니다.</p><label>대화 원문 · 읽기 전용<textarea data-kakao-raw readonly aria-readonly="true" spellcheck="false" rows="8" style="max-height:300px;overflow:auto;background:#f5f8f9" placeholder="파일을 선택하면 원문이 표시됩니다. 수정할 수 없습니다."></textarea></label><div class="row"><button type="button" data-kakao-preview>내용 미리보기</button><button type="button" data-kakao-save disabled>미리본 내용 보관</button></div><pre data-kakao-preview-text style="white-space:pre-wrap;max-height:250px;overflow:auto"></pre></details><details style="margin-top:16px"><summary>PC 연결 점검 / 설치 안내</summary><p><b>파일 가져오기 사용 가능 · PC 실시간 연결 미연결</b></p><a class="chip" href="https://bbylbb-svg.github.io/landmaker/pc-kakao/install.zip" download>Windows 연결 점검 설치파일 받기</a><p>ZIP 압축 풀기 → Install.cmd 실행 → 바탕화면 ‘랜드메이커 카톡 점검’. 실제 대화 읽기는 아직 확인되지 않았습니다.</p></details><p class="muted">동기화 후 다른 직원과 컴퓨터에서도 대화를 볼 수 있습니다. 대화 내용은 매물·고객·일정에 자동 등록되지 않습니다.</p></section>`;const $=q=>host.querySelector(q);let rows=[],preview=[],page=0,sourceText='',sourceMessages=null,manualRoom='',rangeStart=0,rangeEnd=100,completedOnly=false;
+
+
+async function putLive(scope,messages){
+ const candidates=await Promise.all(messages.map(async row=>{
+  const sig=signature(scope,row);
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sig+'|'+row.occurrence));
+  return {...row,id:Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join(''),scope,importedAt:new Date().toISOString()};
+ }));
+ const unique=[...new Map(candidates.map(row=>[row.id,row])).values()],items=[];
+ const db=await openStore();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('messages','readwrite'),store=tx.objectStore('messages');
+  for(const row of unique){
+   const request=store.get(row.id);
+   request.onsuccess=()=>{if(!request.result){store.put(row);items.push(row);}};
+  }
+  tx.oncomplete=()=>{db.close();resolve({newCount:items.length,duplicateCount:messages.length-items.length,items});};
+  tx.onerror=()=>{db.close();reject(tx.error);};
+  tx.onabort=()=>{db.close();reject(tx.error||Error('자동수집 대화 보관 실패'));};
+ });
+}
+
+async function mountLiveLink(host,scope,cloud,onAdded){
+ const box=host.querySelector('[data-kakao-live]');if(!box)return;
+ box.innerHTML='<b>PC 카톡 자동 가져오기 · 시험판</b><p>PC 프로그램에서 업무방을 선택해 시작한 뒤 자동수집 파일을 한 번 연결하세요. 이 화면을 열어 두면 새 글을 10초마다 확인합니다.</p><a class="chip" href="https://bbylbb-svg.github.io/landmaker/pc-kakao/install.zip?v=20261201live" download>자동수집 프로그램 받기</a> <button type="button" data-live-connect>자동수집 파일 연결</button> <button type="button" class="alt" data-live-stop disabled>연결 중지</button><small data-live-status role="status" style="display:block;margin-top:8px">연결 전 · 문서 폴더의 LandmakerKakao / landmaker-kakao-live.jsonl 파일을 선택하세요.</small>';
+ const $=selector=>box.querySelector(selector);
+ let state=null,busy=false,stopped=false;
+ const report=message=>{if(box.isConnected)$('[data-live-status]').textContent=message;};
+ async function settings(value){
+  return new Promise((resolve,reject)=>{
+   const request=indexedDB.open('landmaker-kakao-live-link-v1',1);
+   request.onupgradeneeded=()=>request.result.createObjectStore('links');
+   request.onerror=()=>reject(request.error);
+   request.onsuccess=()=>{
+    const db=request.result,tx=db.transaction('links',value?'readwrite':'readonly');
+    const op=value?tx.objectStore('links').put(value,scope):tx.objectStore('links').get(scope);
+    tx.oncomplete=()=>{db.close();resolve(value||op.result);};
+    tx.onerror=()=>{db.close();reject(tx.error);};
+    tx.onabort=()=>{db.close();reject(tx.error||Error('연결 설정 저장 실패'));};
+   };
+  });
+ }
+ async function poll(){
+  if(!state||busy||stopped||!box.isConnected)return;
+  busy=true;
+  try{
+   if(await state.handle.queryPermission({mode:'read'})!=='granted'){
+    report('파일 읽기 권한이 필요합니다. 자동수집 파일 연결을 다시 눌러주세요.');return;
+   }
+   const file=await state.handle.getFile();
+   let offset=state.offset||0;
+   if(file.size<offset||(file.size===offset&&state.modified&&file.lastModified!==state.modified))offset=0;
+   if(offset===file.size){report('연결됨 · 새 대화 대기 중 · '+new Date().toLocaleTimeString('ko-KR'));return;}
+   const bytes=new Uint8Array(await file.slice(offset,offset+2097152).arrayBuffer());
+   let end=-1,lines=0;
+   for(let i=0;i<bytes.length;i++)if(bytes[i]===10){end=i;if(++lines===100)break;}
+   if(end<0){report('PC 프로그램의 대화 기록 완료를 기다리는 중…');return;}
+   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(0,end+1));
+   const records=text.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+   const messages=records.map(record=>{
+    const m=record.message;
+    if(record.format!=='landmaker-kakao-live-v1'||!m||typeof m.room!=='string'||!m.room.trim()||typeof m.text!=='string'||typeof m.author!=='string'||typeof m.time!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(m.date)||!Number.isInteger(m.occurrence)||m.occurrence<0)throw Error('지원하지 않는 자동수집 기록입니다.');
+    return {...m,source:'PC 카톡 자동수집'};
+   });
+   const result=await putLive(scope,messages),keyed=await kakaoSharedRows(messages);
+   if(cloud)await cloud.write('messages',keyed);
+   const next={handle:state.handle,offset:offset+end+1,modified:file.lastModified,enabled:!stopped};
+   await settings(next);state=next;
+   await onAdded(result.items||[],keyed);
+   report('자동 반영 완료 · 새 대화 '+result.newCount+'건 · '+(cloud?'공용 저장 완료':'이 PC 보관 완료'));
+  }catch(error){report('자동 반영 대기 · '+error.message+' · 10초 후 재시도합니다.');}
+  finally{busy=false;}
+ }
+ $('[data-live-connect]').onclick=async()=>{
+  if(typeof window.showOpenFilePicker!=='function'){report('이 브라우저는 자동수집 파일 연결을 지원하지 않습니다. 최신 Chrome 또는 Edge에서 열어주세요.');return;}
+  try{
+   const [handle]=await window.showOpenFilePicker({multiple:false,types:[{description:'카톡 자동수집 기록',accept:{'text/plain':['.jsonl']}}]});
+   if(handle.name!=='landmaker-kakao-live.jsonl')throw Error('landmaker-kakao-live.jsonl 파일을 선택하세요.');
+   if(busy)throw Error('진행 중인 저장 완료 후 다시 연결하세요.');
+   if(!state||!(await handle.isSameEntry(state.handle)))state={handle,offset:0,modified:0};
+   stopped=false;state.enabled=true;await settings(state);$('[data-live-stop]').disabled=false;await poll();
+  }catch(error){if(error.name!=='AbortError')report(error.message);}
+ };
+ $('[data-live-stop]').onclick=async()=>{stopped=true;if(state){state.enabled=false;await settings(state);}$('[data-live-stop]').disabled=true;report('연결 중지 · PC에 보관된 대화는 유지됩니다.');};
+ const timer=setInterval(()=>{if(!box.isConnected){clearInterval(timer);return;}void poll();},10000);
+ try{
+  state=await settings();
+  if(state&&state.enabled!==false&&await state.handle.queryPermission({mode:'read'})==='granted'){$('[data-live-stop]').disabled=false;void poll();}
+ }catch(error){report('파일 연결 설정을 읽지 못했습니다. 다시 연결하세요.');}
+}
+
+async function view(host,scope='직원',openMessage,cloud=null){host.innerHTML=`<section class="panel"><h2>PC 카톡 · 업무대화 보관</h2>${cloud?`<p>새로 가져온 업무방 대화는 직원 공용으로 저장되며 자동 동기화됩니다. 입력확인과 북마크는 이보배 계정에서만 수정할 수 있습니다.</p><div class="row"><button type="button" data-cloud-reload>공용 대화 새로고침</button><button type="button" class="alt" data-cloud-publish>이 PC의 기존 업무대화 공유</button><small role="status" data-cloud-status></small></div>`:''}<section data-kakao-live style="border:1px solid #9bc5c5;border-radius:8px;padding:12px;margin-bottom:14px"></section><section data-kakao-upload-top aria-label="카톡 파일 추가" style="border:1px solid #cce1e3;border-radius:8px;padding:12px;margin-bottom:14px"><label>업무방 이름<input data-kakao-room placeholder="원문에서 자동 인식 · 없으면 기존 업무방 이름 입력" list="lmKakaoRoomNames"></label><datalist id="lmKakaoRoomNames" data-kakao-room-names></datalist><div data-kakao-filename-guide style="padding:12px;border:1px solid #9bc5c5;border-radius:8px;background:#eff8f7;margin:12px 0"><b>광장/지인 단톡방 TXT 파일명 안내</b><p>파일 이름을 아래와 같이 바꾼 뒤 올려주세요. 날짜는 넣지 않고, 매번 같은 파일명을 사용하세요.</p><div class="row"><input type="text" data-kakao-filename readonly aria-label="복사용 카톡 파일명" value="광장지인_업무단톡방.txt" style="max-width:340px;user-select:text"><button type="button" data-kakao-copy-filename>파일명 복사</button></div><small data-kakao-copy-status role="status">파일명을 마우스로 선택해서 복사할 수도 있습니다.</small></div><label>카카오톡 내보내기 TXT / 점검 결과 JSON<input type="file" data-kakao-file accept=".txt,.json"></label><button type="button" class="alt" data-kakao-refresh>카톡 내용 새로고침</button><p class="muted">파일을 선택하면 같은 업무방에 새 대화만 자동으로 추가합니다. 파일명은 위 안내대로 통일해주세요.</p><p data-kakao-preview-status role="status"></p><div data-kakao-legacy hidden style="padding:12px;border:1px solid #b7d0d5"><p>같은 대화가 들어 있는 기존 파일명 방을 찾았습니다. 같은 업무방인지 확인하고 연결하면 원문을 지우지 않고 중복 표시를 줄일 수 있습니다.</p><div data-kakao-legacy-options></div><button type="button" data-kakao-link-rooms>선택한 기존 방 연결 후 보관</button><button type="button" class="alt" data-kakao-separate>별도 방으로 보관</button></div></section><section data-kakao-search-area aria-label="보관 대화 검색"><div data-kakao-fixed-tools aria-label="북마크 및 대화 검색" style="position:sticky;top:0;z-index:5;background:#fff;padding-bottom:2px;box-shadow:0 4px 8px #173d4412"><div data-kakao-bookmark-bar style="background:#eaf6f5;border:1px solid #90bdc3;border-radius:8px;padding:12px"><b>대화 북마크 · 여러 개 저장</b><p data-kakao-bookmark-label>아직 북마크가 없습니다. 입력을 마친 대화에서 ‘여기까지 입력’을 누르세요.</p><select data-kakao-bookmark-select aria-label="저장한 북마크 선택" style="max-width:100%;margin-bottom:8px"><option value="">저장한 북마크 없음</option></select><button type="button" data-kakao-bookmark-go disabled>북마크로 이동 · 이어서 입력</button> <button type="button" class="alt" data-kakao-bookmark-clear disabled>북마크 해제</button></div><div class="row"><input data-kakao-query type="search" placeholder="지번 · 업체명 · 전화번호 · 대화내용 검색" aria-label="카톡 대화 검색" style="min-width:280px;flex:1"><select data-kakao-author-filter aria-label="작성자 선택"><option value="">전체 작성자</option></select><select data-kakao-room-filter aria-label="업무방 선택"><option value="">전체 업무방</option></select><button type="button" data-kakao-find>검색</button><button type="button" class="alt" data-kakao-completed aria-pressed="false">입력완료만 보기</button><button type="button" data-kakao-backup>카톡자료 백업</button></div></div><p data-kakao-status role="status"></p><p data-kakao-receipt role="status" style="color:#075c60;font-weight:700"></p><div data-kakao-results></div><div class="row"><button type="button" data-kakao-prev>위쪽 대화 더 보기</button><button type="button" data-kakao-next>아래쪽 대화 더 보기</button></div></section><hr><details data-kakao-import><summary>가져온 파일 원문 / 연결 확인 (읽기 전용)</summary><p>파일을 선택하면 원문 그대로 자동 보관하고, 이미 보관된 대화는 제외해 새 대화만 추가합니다. 원문은 수정할 수 없습니다.</p><label>대화 원문 · 읽기 전용<textarea data-kakao-raw readonly aria-readonly="true" spellcheck="false" rows="8" style="max-height:300px;overflow:auto;background:#f5f8f9" placeholder="파일을 선택하면 원문이 표시됩니다. 수정할 수 없습니다."></textarea></label><div class="row"><button type="button" data-kakao-preview>내용 미리보기</button><button type="button" data-kakao-save disabled>미리본 내용 보관</button></div><pre data-kakao-preview-text style="white-space:pre-wrap;max-height:250px;overflow:auto"></pre></details><details style="margin-top:16px"><summary>PC 자동수집 / 설치 안내</summary><p><b>자동수집 시험판 · PC에서 대화 읽기 확인 필요</b></p><a class="chip" href="https://bbylbb-svg.github.io/landmaker/pc-kakao/install.zip?v=20261201live" download>Windows 자동수집 설치파일 받기</a><p>ZIP 압축 풀기 → Install.cmd 실행 → 바탕화면 ‘랜드메이커 카톡 자동수집’. 실제 대화 읽기는 아직 확인되지 않았습니다.</p></details><p class="muted">동기화 후 다른 직원과 컴퓨터에서도 대화를 볼 수 있습니다. 대화 내용은 매물·고객·일정에 자동 등록되지 않습니다.</p></section>`;const $=q=>host.querySelector(q);let rows=[],preview=[],page=0,sourceText='',sourceMessages=null,manualRoom='',rangeStart=0,rangeEnd=100,completedOnly=false;
 const bookmarkKey='landmaker-kakao-progress-'+scope;let bookmarks=[],bookmark=null;try{const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');bookmarks=Array.isArray(saved)?saved:saved?[saved]:[];bookmark=bookmarks[0]||null}catch{}
 const canMark=!cloud||String(scope).trim()==='이보배';
 const cloudStatus=message=>{const el=$('[data-cloud-status]');if(el)el.textContent=message;};
@@ -214,6 +305,11 @@ $('[data-kakao-completed]').onclick=()=>{
  page=0;draw();
 };
 $('[data-kakao-find]').onclick=()=>{page=0;draw()};$('[data-kakao-query]').onkeydown=e=>{if(e.key==='Enter'){page=0;draw()}};$('[data-kakao-author-filter]').onchange=()=>{page=0;draw()};$('[data-kakao-room-filter]').onchange=()=>{page=0;draw()};$('[data-kakao-prev]').onclick=()=>{draw(null,-1)};$('[data-kakao-next]').onclick=()=>{draw(null,1)};$('[data-kakao-backup]').onclick=()=>{const blob=new Blob([JSON.stringify({format:'landmaker-kakao-backup-v1',exportedAt:new Date().toISOString(),messages:rows})],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='landmaker-kakao-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+void mountLiveLink(host,scope,cloud,async(items)=>{
+ const keyed=await kakaoSharedRows(items),existing=new Map(rows.map(x=>[x.id,x]));
+ items.forEach((item,i)=>existing.set(item.id,{...item,...(cloud?{cloudId:keyed[i].id}:{})}));
+ rows=[...existing.values()];draw();
+});
 let startCloudSync;
 if(cloud){
  const publish=$('[data-cloud-publish]'),reload=$('[data-cloud-reload]');
