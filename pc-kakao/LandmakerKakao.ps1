@@ -215,7 +215,7 @@ $read = {
             try {
                 if ($node.Current.IsPassword) { continue }
                 $type=$node.Current.ControlType
-                if ($type -eq [System.Windows.Automation.ControlType]::Edit) { continue }
+                if ($type -eq [System.Windows.Automation.ControlType]::Edit -or $node.Current.ClassName -match '(?i)richedit') { continue }
                 $info=[ordered]@{type=$type.ProgrammaticName;class=$node.Current.ClassName;textLength=0;method='none'}
                 $pattern=$null
                 if ($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
