@@ -1,0 +1,23 @@
+name: Schedule linked customers checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/schedule-customers.test.cjs'
+      - '.github/workflows/schedule-customers-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linked-customers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install DOM test dependency
+        run: npm install --prefix "$RUNNER_TEMP/schedule-tests" jsdom --no-audit --no-fund
+      - name: Test adding, saving, editing and legacy schedule customers
+        run: NODE_PATH="$RUNNER_TEMP/schedule-tests/node_modules" node --test tests/schedule-customers.test.cjs
