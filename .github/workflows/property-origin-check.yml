@@ -1,0 +1,23 @@
+name: Property origin checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/property-origin.test.cjs'
+      - '.github/workflows/property-origin-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  property-origin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install DOM test dependency
+        run: npm install --prefix "$RUNNER_TEMP/property-origin-tests" jsdom --no-audit --no-fund
+      - name: Test source form, history, owners and sale/lease filters
+        run: NODE_PATH="$RUNNER_TEMP/property-origin-tests/node_modules" node --test tests/property-origin.test.cjs tests/schedule-customers.test.cjs
