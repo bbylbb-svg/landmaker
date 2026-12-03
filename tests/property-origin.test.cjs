@@ -49,10 +49,10 @@ test('sale and lease lists show all origins, filter them, and preserve Access so
    {id:'external',title:'EXTERNAL',listingOrigin:'external',listingAgency:'타사중개사',type:'매매·임대',saleStatus:'진행중',leaseStatus:'진행중',parcels:[{dong:'테스트동',main:'2'}]},
    {id:'legacy',title:'LEGACY',type:'매매·임대',saleStatus:'진행중',leaseStatus:'진행중',parcels:[{dong:'테스트동',main:'3'}]}
   ];
-  lmPropertyMemory={rows:[
+  Object.assign(lmPropertyMemory,{rows:[
    {id:'raw-ad',source_table:'기본자료',source_row_number:1,original_data:{'매물출처':'타사 광고','광고중개사':'AccessAd','구분':'매매·임대','처리':'진행중','지역':'테스트동','번지':'4'}},
    {id:'raw-old',source_table:'기본자료',source_row_number:2,original_data:{'구분':'매매·임대','처리':'진행중','지역':'테스트동','번지':'5'}}
-  ],fields:['구분','처리','지역','번지'],finished:true,promise:null,error:''};
+  ],fields:['구분','처리','지역','번지'],finished:true,promise:null,error:''});
   lmNewPropertyCache=[];
   archiveAPI=async(table,query,method,body)=>{
    if(table==='lm_access_property_edits'&&method==='POST'){window.accessSaved=body;return []}
