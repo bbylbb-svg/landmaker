@@ -1,0 +1,21 @@
+name: Property briefing history checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/property-briefings.test.cjs'
+      - '.github/workflows/property-briefings-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  briefings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/briefing-tests" jsdom --no-audit --no-fund
+      - run: NODE_PATH="$RUNNER_TEMP/briefing-tests/node_modules" node --test tests/property-briefings.test.cjs tests/property-origin.test.cjs tests/schedule-customers.test.cjs
