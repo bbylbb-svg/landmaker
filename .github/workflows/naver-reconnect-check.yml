@@ -1,0 +1,23 @@
+name: Naver reconnect checks
+on:
+  push:
+    paths:
+      - 'supabase/functions/landmaker-naver-auth/**'
+      - 'ui/naver-connect.js'
+      - 'tests/naver-reconnect.test.cjs'
+      - 'tests/naver-status.test.cjs'
+      - '.github/workflows/naver-reconnect-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconnect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/naver-tests" jsdom --no-audit --no-fund
+      - run: NODE_PATH="$RUNNER_TEMP/naver-tests/node_modules" node --test tests/naver-reconnect.test.cjs tests/naver-status.test.cjs
