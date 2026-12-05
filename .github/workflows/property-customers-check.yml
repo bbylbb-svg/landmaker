@@ -1,0 +1,21 @@
+name: Property linked customers checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/property-customers.test.cjs'
+      - '.github/workflows/property-customers-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linked-customers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/property-customer-tests" jsdom --no-audit --no-fund
+      - run: NODE_PATH="$RUNNER_TEMP/property-customer-tests/node_modules" node --test tests/property-customers.test.cjs tests/property-origin.test.cjs tests/property-briefings.test.cjs
