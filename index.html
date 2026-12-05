@@ -3162,15 +3162,7 @@ function lmOpenKakaoRecord(message,scope){
  <div class="row"><button type="submit">연결 저장</button><button type="button" class="alt" data-kakao-schedule>일정 등록</button><button type="button" class="alt" data-kakao-todo>할 일 등록</button></div><p role="status"></p>
  </form>
  <div data-kakao-customer-panel hidden></div>
- <form data-kakao-property-form hidden>
- <h3>신규 매물 등록</h3>
- <label>매물명<input name="title" required></label>
- <label>주소·지번<input name="address" required></label>
- <label>거래형태<select name="type"><option value="">선택 안 함</option><option>매매</option><option>임대</option><option>매매·임대</option></select></label>
- <label>담당직원<select name="staff"><option value="">선택 안 함</option>${staffOptions(scope)}</select></label>
- <div class="row"><button type="submit">매물 저장</button><button type="button" class="alt" data-kakao-property-cancel>취소</button></div>
- <p role="status"></p>
- </form>`;
+`;
  const form=host.querySelector('[data-kakao-link-form]');
  const status=form.querySelector('[role=status]');
  form.elements.date.value=existing?.date||message.date||today();
@@ -3268,37 +3260,18 @@ function lmOpenKakaoRecord(message,scope){
    registration=null;customerPanel.replaceChildren();
  }
  const selectProperty=bindSearch('propertyId','properties',lot);
- const propertyForm=host.querySelector('[data-kakao-property-form]');
  const newPropertyButton=host.querySelector('[data-kakao-new-property]');
- const propertyStatus=propertyForm.querySelector('[role=status]');
- function showPropertyForm(open){
-   propertyForm.hidden=!open;
-   form.hidden=open;
-   if(open)propertyForm.elements.title.focus();
-   else newPropertyButton.focus();
- }
  newPropertyButton.onclick=()=>{
-   propertyForm.reset();
-   propertyStatus.textContent='';
-   propertyForm.elements.address.value=lot||'';
-   propertyForm.elements.staff.value=form.elements.staff.value;
-   showPropertyForm(true);
- };
- propertyForm.querySelector('[data-kakao-property-cancel]').onclick=()=>showPropertyForm(false);
- propertyForm.onsubmit=event=>{
-   event.preventDefault();
-   const {title,address,type,staff}=formObj(propertyForm);
-   if(!title.trim()||!address.trim()){propertyStatus.textContent='매물명과 주소를 입력하세요.';return}
-   const parcel=address.trim().match(/(?:^|\s)([가-힣\d]+[동리읍면])\s*(산\s*)?(\d+)(?:\s*-\s*(\d+))?$/);
-   const parcels=parcel?[{dong:parcel[1],san:!!parcel[2],main:parcel[3],sub:parcel[4]||''}]:[];
-   const property={id:id(),title:title.trim(),address:address.trim(),type,staff,parcels,createdAt:new Date().toISOString()};
-   const previous=db.properties;
-   db.properties=[...previous,property];
-   if(!save(null,{keepView:true})){db.properties=previous;propertyStatus.textContent='로그인 또는 공동저장 연결이 필요합니다.';return}
-   form.querySelector('[data-search="propertyId"]').value=property.address;
-   selectProperty(property.id);
-   showPropertyForm(false);
-   status.textContent='신규 매물을 저장하고 선택했습니다.';
+   // Keep an already-open draft intact instead of replacing unsaved work.
+   if(window.lmPropertyDraftDirty && document.querySelector('#propertyForm')){
+     host.closest('#lmRecordPopup')?.remove();
+     document.querySelector('#propertyForm').scrollIntoView?.({block:'start'});
+     return;
+   }
+   const {content,staff}=formObj(form);
+   window.lmCopiedPropertyDraft={staff,note:content};
+   tab='properties';
+   openPropertyEditModalForNew();
  };
  host.querySelector('[data-kakao-todo]').onclick=()=>{
    const {customerId,propertyId,content,staff}=formObj(form);
