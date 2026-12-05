@@ -1,0 +1,21 @@
+name: Contract editor checks
+on:
+  push:
+    paths:
+      - 'index.html'
+      - 'tests/contract-editor.test.cjs'
+      - '.github/workflows/contract-editor-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/contract-tests" jsdom --no-audit --no-fund
+      - run: NODE_PATH="$RUNNER_TEMP/contract-tests/node_modules" node --test tests/contract-editor.test.cjs tests/kakao-property-registration.test.cjs

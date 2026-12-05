@@ -1420,83 +1420,90 @@ function lmOpenContractNotes(){
    ].join('\n')]
  ];
  const types=['업무 유의사항','권리관계·토지이용','토지 매매','공장·창고 매매','공장·창고 임대차','상가·사무실 임대차','주택 매매','주택 임대차','전대차','기타'];
- let rows=templates.map(([type,title,body],i)=>({id:'sample-'+i,type,title,body}));
- function showError(){status.textContent='저장된 문구를 불러올 수 없어요.';save.disabled=true}
- host.innerHTML='<p>계약 종류를 고른 뒤 문구를 선택하거나 새 문구를 작성하세요. 저장한 문구는 이 브라우저에 보관돼요.</p><div class="grid"><label>계약 종류<select data-type></select></label><label>저장된 문구<select data-note></select></label></div><label>제목<input data-title maxlength="120" spellcheck="false"></label><label>문구<textarea data-body spellcheck="false" rows="14" style="min-height:240px"></textarea></label><div class="row"><button type="button" data-save>문구 저장</button><button type="button" class="alt" data-copy>문구 복사</button><small data-status role="status"></small></div>';
+ lmContractTextEditor(host,{
+  key,types,rows:templates.map(([type,title,body],i)=>({id:'sample-'+i,type,title,body}))
+ });
+}
+
+function lmContractTextEditor(host,{key,types,rows}){
+ host.innerHTML='<p class="muted">종류와 항목을 직접 추가하고 제목·내용을 수정할 수 있어요. 저장한 내용은 현재 PC의 이 브라우저에 보관됩니다.</p><div class="row"><input data-new-type aria-label="추가할 종류" placeholder="새 종류 이름 (예: 법인 매매)"><button type="button" class="alt" data-add-type>+ 종류 추가</button></div><div class="grid"><label>종류<select data-type></select></label><label>저장된 항목<select data-note></select></label></div><button type="button" class="alt" data-new>+ 새 항목 작성</button><label>제목<input data-title maxlength="120" spellcheck="false"></label><label>내용<textarea data-body spellcheck="false" rows="14" style="min-height:240px"></textarea></label><div class="row"><button type="button" data-save>저장</button><button type="button" class="alt" data-copy>내용 복사</button><small data-status role="status"></small></div><p class="muted">사용방법: 종류 선택 → 새 항목 작성 → 제목과 내용 입력 → 저장. 기존 항목을 선택하면 수정하거나 복사할 수 있어요.</p>';
  const field=name=>host.querySelector('[data-'+name+']');
  const type=field('type'),note=field('note'),title=field('title'),body=field('body'),status=field('status'),save=field('save');
+ let extraTypes=[];
  try{
   const stored=JSON.parse(localStorage.getItem(key)||'null');
+  const savedTypes=JSON.parse(localStorage.getItem(key+'-types')||'[]');
   if(stored!==null){
-   if(!Array.isArray(stored))throw Error('invalid notes');
+   if(!Array.isArray(stored)||stored.some(x=>!x||typeof x.id!=='string'||typeof x.type!=='string'||typeof x.title!=='string'||typeof x.body!=='string'))throw Error('invalid entries');
    rows=stored;
   }
- }catch{showError()}
- for(const name of types)type.add(new Option(name,name));
+  if(!Array.isArray(savedTypes)||savedTypes.some(x=>typeof x!=='string'))throw Error('invalid types');
+  extraTypes=savedTypes;
+ }catch{status.textContent='저장된 항목을 불러오지 못했어요. 기존 자료 보호를 위해 저장을 중단했어요.';save.disabled=true;field('add-type').disabled=true}
+ for(const name of new Set([...types,...extraTypes,...rows.map(row=>row.type)]))type.add(new Option(name,name));
  function loadNote(){
   const row=rows.find(row=>row.id===note.value);
-  title.value=row?.title||'';
-  body.value=row?.body||'';
+  title.value=row?.title||'';body.value=row?.body||'';
+  note.dataset.current=note.value;type.dataset.current=type.value;
   if(!save.disabled)status.textContent='';
  }
- function listNotes(id){
-  note.replaceChildren(new Option('+ 새 문구',''));
+ function listNotes(selected){
+  note.replaceChildren(new Option('+ 새 항목',''));
   for(const row of rows)if(row.type===type.value)note.add(new Option(row.title,row.id));
-  note.value=id||'';
-  loadNote();
+  note.value=selected??rows.find(row=>row.type===type.value)?.id??'';loadNote();
  }
  function hasChanges(){
   const row=rows.find(row=>row.id===note.dataset.current);
   return title.value!==(row?.title||'')||body.value!==(row?.body||'');
  }
- type.onchange=()=>{
-  if(hasChanges()&&!confirm('저장하지 않은 수정 내용을 닫을까요?')){type.value=type.dataset.current;return}
-  selectType();
+ function canLeave(){return !hasChanges()||confirm('저장하지 않은 수정 내용을 닫을까요?')}
+ type.onchange=()=>{if(!canLeave()){type.value=type.dataset.current;return}listNotes()};
+ note.onchange=()=>{if(!canLeave()){note.value=note.dataset.current;return}loadNote()};
+ field('new').onclick=()=>{if(!canLeave())return;note.value='';loadNote();title.focus()};
+ field('add-type').onclick=()=>{
+  const name=field('new-type').value.trim();
+  if(!name){status.textContent='추가할 종류 이름을 입력해 주세요.';field('new-type').focus();return}
+  if(!canLeave())return;
+  if(![...type.options].some(option=>option.value===name)){
+   const next=[...extraTypes,name];
+   try{localStorage.setItem(key+'-types',JSON.stringify(next))}catch{status.textContent='종류를 저장하지 못했어요. 다시 시도해 주세요.';return}
+   extraTypes=next;type.add(new Option(name,name));
+  }
+  type.value=name;listNotes('');field('new-type').value='';title.focus();
+  status.textContent='종류를 추가했어요. 제목과 내용을 작성한 뒤 저장하세요.';
  };
- note.onchange=()=>{
-  if(hasChanges()&&!confirm('저장하지 않은 수정 내용을 닫을까요?')){note.value=note.dataset.current;return}
-  note.dataset.current=note.value;
-  loadNote();
- };
- function selectType(id){
-  type.dataset.current=type.value;
-  listNotes(id||rows.find(row=>row.type===type.value)?.id);
-  note.dataset.current=note.value;
- }
  save.onclick=()=>{
-  if(!title.value.trim()||!body.value.trim()){status.textContent='제목과 문구를 입력해 주세요.';return}
-  const id=note.value||('note-'+Date.now()+'-'+Math.random().toString(36).slice(2));
-  const next=rows.filter(row=>row.id!==id);
-  next.push({id,type:type.value,title:title.value.trim(),body:body.value});
-  try{localStorage.setItem(key,JSON.stringify(next))}
-  catch{status.textContent='저장할 수 없어요. 문구를 복사해 보관해 주세요.';return}
-  rows=next;
-  selectType(id);
-  status.textContent='문구를 저장했어요.';
+  if(!title.value.trim()||!body.value.trim()){status.textContent='제목과 내용을 입력해 주세요.';return}
+  const entryId=note.value||('note-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+  const entry={id:entryId,type:type.value,title:title.value.trim(),body:body.value};
+  // Re-read before writing so another open tab's unrelated additions stay intact.
+  let latest;
+  try{
+   latest=JSON.parse(localStorage.getItem(key)||'null')??rows;
+   if(!Array.isArray(latest)||latest.some(x=>!x||typeof x.id!=='string'))throw Error('invalid entries');
+   latest=latest.some(row=>row.id===entryId)?latest.map(row=>row.id===entryId?entry:row):[...latest,entry];
+   localStorage.setItem(key,JSON.stringify(latest));
+  }catch{status.textContent='저장하지 못했어요. 내용을 복사해 보관한 뒤 다시 시도해 주세요.';return}
+  rows=latest;listNotes(entryId);status.textContent='저장했어요.';
  };
  field('copy').onclick=async()=>{
-  if(!body.value.trim()){status.textContent='복사할 문구를 입력해 주세요.';return}
-  try{await navigator.clipboard.writeText(body.value);status.textContent='문구를 복사했어요.'}
-  catch{body.focus();body.select();status.textContent='선택된 문구를 Ctrl+C로 복사해 주세요.'}
+  if(!body.value.trim()){status.textContent='복사할 내용을 입력해 주세요.';return}
+  try{await navigator.clipboard.writeText(body.value);status.textContent='내용을 복사했어요.'}
+  catch{body.focus();body.select();status.textContent='선택된 내용을 Ctrl+C로 복사해 주세요.'}
  };
- selectType();
+ listNotes();
 }
-
 function lmOpenContractGuide(){
  const host=lmShowRecordPopup('계약 구비서류 안내');
- for(const [title,message] of lmContractGuides()){
-  const section=document.createElement('details');
-  const summary=document.createElement('summary');summary.textContent=title;
-  const content=document.createElement('textarea');content.setAttribute('aria-label',title+' 안내문');content.value=message;
-  const button=document.createElement('button');button.type='button';button.textContent='안내문 복사';
-  const feedback=document.createElement('small');feedback.setAttribute('role','status');
-  button.onclick=async()=>{try{await navigator.clipboard.writeText(content.value);feedback.textContent=' 복사했어요.'}catch{feedback.textContent=' 문구를 선택해 직접 복사해 주세요.'}};
-  section.append(summary,content,button,feedback);host.append(section);
- }
+ lmContractTextEditor(host,{
+  key:'lm-contract-guides-v1',types:['계약 구비서류'],
+  rows:lmContractGuides().map(([title,body],i)=>({id:'guide-'+i,type:'계약 구비서류',title,body}))
+ });
  const sources=document.createElement('p');
  sources.innerHTML='<a href="https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?cntntsId=7778&amp;mi=2442" target="_blank" rel="noopener">국세청 사업자등록 안내</a> · <a href="https://www.easylaw.go.kr/CSP/CnpClsMain.laf?ccfNo=3&amp;cciNo=1&amp;cnpClsNo=3&amp;csmSeq=566&amp;popMenu=ov" target="_blank" rel="noopener">소유권 이전등기 제출서류</a> · <a href="https://easylaw.go.kr/CSP/CnpClsMain.laf?ccfNo=2&amp;cciNo=2&amp;cnpClsNo=2&amp;csmSeq=629" target="_blank" rel="noopener">주택 임대차계약서 작성</a> · <a href="https://www.myhome.go.kr/hws/portal/cont/selectHouseTransType2View.do" target="_blank" rel="noopener">마이홈 주택매매 안내</a>';
  host.append(sources);
 }
+
 function homeView(){
  const due=db.schedules.filter(x=>x.kind!=='todo'&&x.date===today());
  const follow=db.schedules.filter(x=>x.kind!=='todo'&&x.date>='2026-11-01'&&x.date<today()&&!x.done);
