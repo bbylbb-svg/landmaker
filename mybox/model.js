@@ -2,10 +2,10 @@
 const dongs='대야동 신천동 방산동 포동 미산동 은행동 안현동 매화동 도창동 금이동 과림동 무지내동 계수동 목감동 조남동 물왕동 산현동 논곡동 능곡동 하중동 하상동 장현동 장곡동 광석동 군자동 거모동 월곶동 정왕동 죽율동 화정동 배곧동'.split(' ');
 const aliases=Object.fromEntries([...new Set(dongs.map(d=>d[0]))].map(k=>[k,dongs.filter(d=>d[0]===k)]));
 function money(v){if(!v)return null;v=v.replace(/[ ,원]/g,'');const m=v.match(/^(\d+(?:\.\d+)?)억(?:(\d+(?:\.\d+)?)(천|만)?)?$/);if(m)return Number(m[1])*10000+Number(m[2]||0)*(m[3]==='천'?1000:1);const n=v.match(/^(\d+(?:\.\d+)?)만$/);return n?Number(n[1]):null}
-function address(text){const full=dongs.filter(d=>text.includes(d));const m=text.match(/(?:^|[\s/.(])([가-힣]+)\s*(산)?\s*(\d+)(?:-(\d+))?/);if(!m)return null;const list=dongs.includes(m[1])?[m[1]]:aliases[m[1]]||[];if(!list.length)return null;const context=full.filter(d=>list.includes(d));const dong=context.length===1?context[0]:list.length===1?list[0]:null;return {dong,alias:m[1],dongCandidates:list,lot:(m[2]?'산':'')+Number(m[3])+(m[4]?'-'+Number(m[4]):''),mountain:!!m[2]};}
+function address(text){const full=dongs.filter(d=>text.includes(d));const m=text.match(/(?:^|[\s/.(])([가-힣]+)[ .]*?(산)?\s*(\d+)(?:-(\d+))?/);if(!m)return null;const list=dongs.includes(m[1])?[m[1]]:aliases[m[1]]||[];if(!list.length)return null;const context=full.filter(d=>list.includes(d));const dong=context.length===1?context[0]:list.length===1?list[0]:null;return {dong,alias:m[1],dongCandidates:list,lot:(m[2]?'산':'')+Number(m[3])+(m[4]?'-'+Number(m[4]):''),mountain:!!m[2]};}
 function parse(file){const name=file.name||'',path=file.path||name;let a=address(name);const folders=path.split('/').slice(0,-1).reverse();
  for(const folder of folders){const f=address(folder);if(!a&&f)a=f;if(a&&!a.dong){const full=dongs.filter(d=>folder.includes(d)&&a.dongCandidates.includes(d));if(full.length===1)a.dong=full[0];}}
- const foreign=/광명|부천|안산|인천|화성|김포/.test(path)||/^[a-z]\./i.test(name);if(foreign && !(name.startsWith('시흥')||folders.some(x=>x==='시흥'))){if(a)a.dong=null;}
+ const foreign=/광명|광부|부천|안산|인천|화성|김포|서울|군포|안양|지방/.test(path)||/^[a-z]\./i.test(name);if(foreign && !(name.startsWith('시흥')||folders.some(x=>x==='시흥'))){if(a)a.dong=null;}
  const value=re=>{const m=name.match(re);return m?Number(m[1].replace(/,/g,'')):null};
  const land=value(/(?:토지?|대지)\s*[:：]?\s*([\d,.]+)\s*평/),building=value(/(?:건물?|연면적)\s*[:：]?\s*([\d,.]+)\s*평/);
  const sale=name.match(/(?:^|[ (,])((?:\d+(?:\.\d+)?)억(?:\d+(?:\.\d+)?(?:천|만)?)?)(?=[ ),.]|$)/);

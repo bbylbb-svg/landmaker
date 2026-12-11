@@ -19,7 +19,7 @@ MYBOX 내 정확한 폴더 바로가기 URL과 온라인 Office 편집 URL은 �
 
 실제 토큰 만료일이 제공되지 않아 추정 날짜를 등록하지 않았다. 관리자 이보배 계정에서 MYBOX에 표시된 만료일을 입력하면 30/7/1일 알림을 생성한다. 알림은 앱 내부에서 제공하며 메일·메신저 발송 기능은 없다.
 
-임대물건은 초기 실접속에서 검색 API와 폴더 직접 조회 모두 파일/하위 폴더 0개를 반환했다. 비어 있지 않은 임대물건으로 보증금·월세 추출을 실증하지 못했다. 숫자만 있는 무단위 금액은 미분류한다.
+임대물건은 초기 조회 시 0개였고 후속 자동 순회에서 8개를 감지했다. 해당 파일명에는 보증금·월세가 없어 미분류한다. 숫자만 있는 무단위 금액도 미분류한다.
 
 ## 서버 구성
 
@@ -34,7 +34,8 @@ MYBOX 내 정확한 폴더 바로가기 URL과 온라인 Office 편집 URL은 �
 
 ## 검증
 
-`node --test mybox/*.test.cjs`
+`npm ci --prefix mybox --ignore-scripts`
+`npm test --prefix mybox`
 
 모의 응답 기반 테스트와 실제 실접속 테스트를 구분한다. 실제 신규 파일 생성/이름 변경/원본 저장 충돌은 원본 변경 금지에 따라 수행하지 않았다.
 
@@ -44,3 +45,5 @@ MYBOX 내 정확한 폴더 바로가기 URL과 온라인 Office 편집 URL은 �
 - https://developers.mybox.naver.com/docs/dms_list
 - https://developers.mybox.naver.com/docs/dms_resourceId
 - https://developers.mybox.naver.com/docs/files_download
+
+운영 브라우저 검증: 이보배 계정에서 안현동+토지100~200평 복합검색 14개, 실제 XLSX 원본 다운로드, 사진 4032×3024 디코딩, 원본 확대·사진 넘기기를 확인했다. 별도 MYBOX 테스트 28개 통과. 기존 회귀 테스트 4개 파일은 변경 전 원본에서도 동일한 종료 후 비동기 오류로 실패하며, 개별 검증 11개는 통과했다.
