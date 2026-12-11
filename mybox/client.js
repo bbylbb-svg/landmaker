@@ -21,6 +21,17 @@ async function fileDetail(f,all){const d=dialog(f.name),h=d.querySelector('[data
  h.querySelector('[data-find]').onclick=async()=>{try{const q=h.querySelector('[data-property-search]').value.replace(/[%*(),]/g,'').trim();if(q.length<2)throw Error('동·번지 또는 매물명을 두 글자 이상 입력하세요.');const options=await api('lm_mybox_properties?title=ilike.'+encodeURIComponent('*'+q+'*')+'&limit=50&order=title.asc');h.querySelector('[data-options]').innerHTML=options.map(p=>'<p>'+esc(p.source+' · '+p.title)+' <button data-connect="'+esc(p.property_key)+'">이 매물에 연결</button></p>').join('')||'검색 결과 없음'}catch(e){statusError(d,e)}};
  try{await load()}catch(e){statusError(d,e)}
 }
+window.lmOpenMyboxPhotos=async function(propertyKey){
+ const d=dialog('매물 사진보기 · MYBOX'),host=d.querySelector('[data-content]');host.textContent='연결된 사진을 불러오는 중…';
+ try{
+  if(typeof propertyKey!=='string'||!propertyKey)throw Error('매물 정보를 확인할 수 없습니다.');
+  const linked=await pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc');
+  if(!d.isConnected)return;
+  const seen=new Set(),photos=linked.map(x=>x.lm_mybox_files).filter(f=>f&&!f.missing&&f.root===2&&/\.(jpe?g|png|webp|gif)$/i.test(f.name)&&!seen.has(f.resource_id)&&seen.add(f.resource_id)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));
+  if(!photos.length){host.innerHTML='<p>이 매물에 연결된 MYBOX 사진이 없습니다.</p><p>아직 연결을 확인하지 않은 사진은 공동물건장에서 찾아 연결할 수 있습니다.</p><button type="button" data-manage>공동물건장 · 사진 연결</button>';host.querySelector('[data-manage]').onclick=()=>{d.close();void window.lmOpenMybox()};return;}
+  d.close();await gallery(photos,0);
+ }catch(e){if(d.isConnected)host.textContent='사진 조회 실패: '+e.message;}
+};
 window.lmOpenMybox=async function(propertyKey){
  if(viewer?.isConnected){viewer.close()}const d=dialog(propertyKey?'이 매물의 공동물건장·사진':'공동물건장 · MYBOX');viewer=d;const h=d.querySelector('[data-content]');h.innerHTML='<p data-status>불러오는 중…</p><div data-filter></div><p data-count></p><div class="mb-scroll"><table><thead><tr><th>파일명</th><th>동·번지</th><th>토지평</th><th>건물평</th><th>매매가</th><th>보증금</th><th>월세</th><th>연결</th></tr></thead><tbody></tbody></table></div><button data-more hidden>더 보기</button>';let rows=[],links=[],q={},limit=100,saveTimer;
  const filters=h.querySelector('[data-filter]');
@@ -34,5 +45,5 @@ window.lmOpenMybox=async function(propertyKey){
  const authWatch=setInterval(()=>{if(!authToken)d.close()},1000);d.addEventListener('close',()=>{clearInterval(refreshTimer);clearInterval(authWatch);clearTimeout(saveTimer);rows=[];links=[];viewer=null});
 };
 setInterval(()=>{if(typeof authToken!=='undefined'&&!authToken)document.querySelectorAll('.lm-mybox-dialog').forEach(d=>d.close())},1000);
-document.addEventListener('click',e=>{const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();void window.lmOpenMybox(b.dataset.myboxProperty)}});
+document.addEventListener('click',e=>{const photo=e.target.closest?.('[data-mybox-photos]');if(photo){e.preventDefault();e.stopPropagation();void window.lmOpenMyboxPhotos(photo.dataset.myboxPhotos);return}const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();void window.lmOpenMybox(b.dataset.myboxProperty)}});
 })();
