@@ -1,0 +1,1 @@
+{"name":"landmaker-mybox-tests","private":true,"version":"1.0.0","scripts":{"test":"node --test *.test.cjs"},"devDependencies":{"jsdom":"26.1.0"}}

@@ -1,0 +1,32 @@
+-- Additive MYBOX index only. Existing business tables are never updated.
+create schema if not exists lm_mybox_private;
+revoke all on schema lm_mybox_private from public,anon,authenticated;
+create table lm_mybox_private.control(id int primary key check(id=1),job_token text not null default (gen_random_uuid()::text||gen_random_uuid()::text),state jsonb not null default '{}',lease uuid,lease_until timestamptz,next_run timestamptz not null default now());
+insert into lm_mybox_private.control(id) values(1);
+create table public.lm_mybox_files(resource_id text primary key,root int not null check(root between 0 and 2),name text not null,path text not null,parent_id text,category text,size bigint,modified_at text,parsed jsonb not null default '{}',seen_run uuid,missing boolean not null default false,updated_at timestamptz not null default now(),check(path like '/광장지인 공동물건장/★매매물건/%' or path like '/광장지인 공동물건장/임대물건/%' or path like '/광장지인 공동물건장/물건사진/%'));
+create index lm_mybox_files_root on public.lm_mybox_files(root,missing);
+create table public.lm_mybox_links(resource_id text references public.lm_mybox_files(resource_id),property_key text not null,decision text not null check(decision in ('manual','auto','rejected')),version int not null default 1,updated_by uuid,updated_at timestamptz not null default now(),primary key(resource_id,property_key));
+create table public.lm_mybox_preferences(user_id uuid primary key references auth.users(id),settings jsonb not null default '{}',updated_at timestamptz not null default now());
+create table public.lm_mybox_status(id int primary key check(id=1),status text not null default 'waiting',error text,last_success timestamptz,counts jsonb not null default '{}',token_expires_at date,updated_at timestamptz not null default now());
+insert into public.lm_mybox_status(id) values(1);
+alter table public.lm_mybox_files enable row level security;
+alter table public.lm_mybox_links enable row level security;
+alter table public.lm_mybox_preferences enable row level security;
+alter table public.lm_mybox_status enable row level security;
+alter table lm_mybox_private.control enable row level security;
+create function public.lm_mybox_staff() returns boolean language sql stable security invoker set search_path='' as $$ select auth.uid() in ('1314d753-e564-49e2-8fcc-725e3756fe2f'::uuid,'720d2c80-1ef1-4d7f-a015-e8862c85ad0c'::uuid,'87721c1c-258a-4013-a966-73d87e679ef8'::uuid,'9794449c-0b4f-40ce-a698-ecbb90a8626a'::uuid) $$;
+revoke all on function public.lm_mybox_staff() from public,anon;grant execute on function public.lm_mybox_staff() to authenticated,service_role;
+create policy mybox_files_staff on public.lm_mybox_files for select to authenticated using ((select public.lm_mybox_staff()));
+create policy mybox_links_staff on public.lm_mybox_links for select to authenticated using ((select public.lm_mybox_staff()));
+create policy mybox_preferences_own on public.lm_mybox_preferences for all to authenticated using ((select public.lm_mybox_staff()) and user_id=(select auth.uid())) with check((select public.lm_mybox_staff()) and user_id=(select auth.uid()));
+create policy mybox_status_staff on public.lm_mybox_status for select to authenticated using ((select public.lm_mybox_staff()));
+revoke all on public.lm_mybox_files,public.lm_mybox_links,public.lm_mybox_preferences,public.lm_mybox_status from anon,authenticated;
+grant select on public.lm_mybox_files,public.lm_mybox_links,public.lm_mybox_status to authenticated;
+grant select,insert,update on public.lm_mybox_preferences to authenticated;
+grant all on public.lm_mybox_files,public.lm_mybox_links,public.lm_mybox_preferences,public.lm_mybox_status to service_role;
+-- Only the service worker may authenticate a scheduler or claim/change its lease.
+create function public.lm_mybox_job_auth(p_token text) returns boolean language sql security definer set search_path='' as $$ select p_token is not null and length(p_token)>60 and exists(select 1 from lm_mybox_private.control where id=1 and job_token=p_token) $$;
+create function public.lm_mybox_claim() returns jsonb language plpgsql security definer set search_path='' as $$ declare c lm_mybox_private.control; l uuid:=gen_random_uuid();begin select * into c from lm_mybox_private.control where id=1 for update; if c.lease_until>now() or c.next_run>now() then return null;end if;update lm_mybox_private.control set lease=l,lease_until=now()+interval '2 minutes' where id=1;return jsonb_build_object('lease',l,'state',c.state);end $$;
+create function public.lm_mybox_checkpoint(p_lease uuid,p_state jsonb,p_done boolean default false,p_failed boolean default false) returns boolean language plpgsql security definer set search_path='' as $$begin update lm_mybox_private.control set state=p_state,lease=null,lease_until=null,next_run=case when p_failed then now()+interval '5 minutes' when p_done then now()+interval '15 minutes' else now() end where id=1 and lease=p_lease and lease_until>now();return found;end $$;
+revoke all on function public.lm_mybox_job_auth(text),public.lm_mybox_claim(),public.lm_mybox_checkpoint(uuid,jsonb,boolean,boolean) from public,anon,authenticated;
+grant execute on function public.lm_mybox_job_auth(text),public.lm_mybox_claim(),public.lm_mybox_checkpoint(uuid,jsonb,boolean,boolean) to service_role;

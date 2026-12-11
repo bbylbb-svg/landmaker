@@ -1,0 +1,18 @@
+(function(root){'use strict';
+const dongs='대야동 신천동 방산동 포동 미산동 은행동 안현동 매화동 도창동 금이동 과림동 무지내동 계수동 목감동 조남동 물왕동 산현동 논곡동 능곡동 하중동 하상동 장현동 장곡동 광석동 군자동 거모동 월곶동 정왕동 죽율동 화정동 배곧동'.split(' ');
+const aliases=Object.fromEntries([...new Set(dongs.map(d=>d[0]))].map(k=>[k,dongs.filter(d=>d[0]===k)]));
+function money(v){if(!v)return null;v=v.replace(/[ ,원]/g,'');const m=v.match(/^(\d+(?:\.\d+)?)억(?:(\d+(?:\.\d+)?)(천|만)?)?$/);if(m)return Number(m[1])*10000+Number(m[2]||0)*(m[3]==='천'?1000:1);const n=v.match(/^(\d+(?:\.\d+)?)만$/);return n?Number(n[1]):null}
+function address(text){const full=dongs.filter(d=>text.includes(d));const m=text.match(/(?:^|[\s/.(])([가-힣]+)\s*(산)?\s*(\d+)(?:-(\d+))?/);if(!m)return null;const list=dongs.includes(m[1])?[m[1]]:aliases[m[1]]||[];if(!list.length)return null;const context=full.filter(d=>list.includes(d));const dong=context.length===1?context[0]:list.length===1?list[0]:null;return {dong,alias:m[1],dongCandidates:list,lot:(m[2]?'산':'')+Number(m[3])+(m[4]?'-'+Number(m[4]):''),mountain:!!m[2]};}
+function parse(file){const name=file.name||'',path=file.path||name;let a=address(name);const folders=path.split('/').slice(0,-1).reverse();
+ for(const folder of folders){const f=address(folder);if(!a&&f)a=f;if(a&&!a.dong){const full=dongs.filter(d=>folder.includes(d)&&a.dongCandidates.includes(d));if(full.length===1)a.dong=full[0];}}
+ const foreign=/광명|부천|안산|인천|화성|김포/.test(path)||/^[a-z]\./i.test(name);if(foreign && !(name.startsWith('시흥')||folders.some(x=>x==='시흥'))){if(a)a.dong=null;}
+ const value=re=>{const m=name.match(re);return m?Number(m[1].replace(/,/g,'')):null};
+ const land=value(/(?:토지?|대지)\s*[:：]?\s*([\d,.]+)\s*평/),building=value(/(?:건물?|연면적)\s*[:：]?\s*([\d,.]+)\s*평/);
+ const sale=name.match(/(?:^|[ (,])((?:\d+(?:\.\d+)?)억(?:\d+(?:\.\d+)?(?:천|만)?)?)(?=[ ),.]|$)/);
+ const dep=name.match(/보(?:증금)?\s*[:：]?\s*(\d+(?:\.\d+)?(?:억(?:\d+(?:천|만)?)?|만))/),rent=name.match(/(?:월세|월)\s*[:：]?\s*(\d+(?:\.\d+)?만)/);
+ const type=['상가주택','단독주택','다가구주택','근린생활시설','공장','창고','상가','나대지'].filter(x=>name.includes(x));const kinds=['공장용지','창고용지','잡종지','임야','대','전','답'].filter(x=>new RegExp('(?:^|[ (,])'+x+'(?=[ ),]|$)').test(name));
+ return {dong:a?.dong||null,alias:a?.alias||null,lot:a?.lot||null,dongCandidates:a?.dongCandidates||[],land,building,sale:money(sale?.[1]),deposit:money(dep?.[1]),rent:money(rent?.[1]),type,landKind:kinds,floor:name.match(/(?:^|[ (,])(지하\d+|\d+)층/)?.[1]||null,review:!a?.dong||!a?.lot};
+}
+function filter(rows,q){const nums=['land','building','sale','deposit','rent'];return rows.filter(f=>{const p=f.parsed||{};if(q.root!==''&&q.root!==undefined&&f.root!==Number(q.root))return false;if(q.keyword&&!((f.path||'')+' '+(p.dong||'')+' '+(p.lot||'')).toLowerCase().includes(q.keyword.toLowerCase()))return false;if(q.dongs?.length&&!q.dongs.includes(p.dong))return false;if(q.types?.length&&!q.types.some(x=>p.type?.includes(x)))return false;if(q.kinds?.length&&!q.kinds.some(x=>p.landKind?.includes(x)))return false;if(q.review&&!p.review)return false;for(const k of nums){if(q[k+'Min']!==''&&q[k+'Min']!==undefined&&(p[k]===null||p[k]===undefined||p[k]<Number(q[k+'Min'])))return false;if(q[k+'Max']!==''&&q[k+'Max']!==undefined&&(p[k]===null||p[k]===undefined||p[k]>Number(q[k+'Max'])))return false;}return true}).sort((a,b)=>{const key=q.sort||'name',av=key==='name'?a.name:key==='modifiedAt'?a.modified_at:a.parsed?.[key],bv=key==='name'?b.name:key==='modifiedAt'?b.modified_at:b.parsed?.[key];if(av==null)return bv==null?0:1;if(bv==null)return -1;return (typeof av==='number'?av-bv:String(av).localeCompare(String(bv),'ko',{numeric:true}))*(q.desc?-1:1)});}
+const api={dongs,aliases,money,address,parse,filter};root.LMMyboxModel=api;if(typeof module!=='undefined')module.exports=api;
+})(globalThis);
