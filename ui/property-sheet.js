@@ -53,7 +53,7 @@ async function launch(id){
 }
 function bind(){
  for(const b of document.querySelectorAll('[data-lm-photo-property]')){if(b.nextElementSibling?.hasAttribute('data-lm-sheet'))continue;const p=typeof db==='undefined'?null:db.properties.find(p=>String(p.id)===b.dataset.lmPhotoProperty);if(!p)continue;const button=document.createElement('button');button.type='button';button.className='alt';button.dataset.lmSheet=p.id;button.textContent='매물장 만들기';b.after(button);}
- const f=document.querySelector('#propertyForm');if(f&&!f.querySelector('[data-lm-sheet]')){const id=f.querySelector('[name=id]')?.value;if(id){const b=document.createElement('button');b.type='button';b.dataset.lmSheet=id;b.textContent='저장된 매물로 매물장 만들기';f.querySelector('.lm-property-savebar')?.append(b);}}
+
 }
 root.LMPropertySheet={model,html,launch};if(typeof module!=='undefined')module.exports=root.LMPropertySheet;
 if(typeof document!=='undefined'){document.addEventListener('click',e=>{const b=e.target.closest('[data-lm-sheet]');if(b){e.preventDefault();void launch(b.dataset.lmSheet);}});let timer;new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(bind,50);}).observe(document.body,{childList:true,subtree:true});bind();}
