@@ -4,15 +4,31 @@ const roots=['매매물건','임대물건','물건사진'];let viewer=null,refre
 async function api(path,body,method='GET',prefer='return=representation'){
  await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/rest/v1/'+path,{method,headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json',Prefer:prefer},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('공동물건장 조회 오류 ('+r.status+')');if(r.status===204)return null;const t=await r.text();return t?JSON.parse(t):null;
 }
-async function call(body,blob=false){await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/functions/v1/landmaker-mybox',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error==='conflict'?'다른 직원이 수정했습니다. 닫고 다시 열어주세요.':({'file_changed_wait_for_sync':'파일명이 바뀌었거나 이동되었습니다. 자동 동기화 후 다시 열어 주세요.','file_not_found':'MYBOX에서 파일을 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.','request_failed':'원본 파일을 확인하지 못했습니다. MYBOX에서 삭제·이동되었는지 또는 서버 연결 상태를 확인하세요.'}[d.error]||d.error||'파일 열기 실패 ('+r.status+')'))}return blob?r.blob():r.json();}
+async function call(body,blob=false){await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/functions/v1/landmaker-mybox',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error==='conflict'?'다른 직원이 수정했습니다. 닫고 다시 열어주세요.':({'file_changed_wait_for_sync':'파일명이 바뀌었거나 이동되었습니다. 자동 동기화 후 다시 열어 주세요.','file_not_found':'MYBOX에서 파일을 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.','web_edit_unsupported':'이 파일 형식은 MYBOX 엑셀 웹 편집 대상이 아닙니다.','request_failed':'원본 파일을 확인하지 못했습니다. MYBOX에서 삭제·이동되었는지 또는 서버 연결 상태를 확인하세요.'}[d.error]||d.error||'파일 열기 실패 ('+r.status+')'))}return blob?r.blob():r.json();}
 async function pages(table,query='',onPage){let all=[];for(let offset=0;offset<100000;offset+=1000){const batch=await api(table+'?'+query+(query?'&':'')+'limit=1000&offset='+offset);all.push(...batch);onPage?.(all);if(batch.length<1000)return all}throw Error('전체 조회 한도 초과');}
 function dialog(title){const d=document.createElement('dialog');d.className='lm-mybox-dialog';d.innerHTML='<header><h2>'+esc(title)+'</h2><button type="button" data-close>닫기</button></header><div data-content></div>';document.body.append(d);d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();return d;}
 function statusError(d,e){const p=d.querySelector('[data-message]')||d.querySelector('[data-content]');p.textContent=e.message;}
 async function gallery(files,index){const d=dialog('물건사진'),host=d.querySelector('[data-content]');host.innerHTML='<p data-message></p><div class="mb-photo"><img alt="원본 물건사진"></div><div class="mb-actions"><button data-prev>이전</button><button data-next>다음</button><button data-zoom>원본 크기</button></div>';let url=null,seq=0;async function show(n){const ticket=++seq;index=(n+files.length)%files.length;host.querySelector('[data-message]').textContent=(index+1)+' / '+files.length+' · '+files[index].name;host.querySelector('img').removeAttribute('src');try{const b=await call({action:'download',resourceId:files[index].resource_id},true);if(ticket!==seq||!d.isConnected)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);host.querySelector('img').src=url}catch(e){if(ticket===seq)statusError(d,e)}}host.querySelector('[data-prev]').onclick=()=>show(index-1);host.querySelector('[data-next]').onclick=()=>show(index+1);host.querySelector('[data-zoom]').onclick=()=>host.querySelector('.mb-photo').classList.toggle('original');d.addEventListener('close',()=>{seq++;if(url)URL.revokeObjectURL(url)});show(index);}
-async function download(f){const b=await call({action:'download',resourceId:f.resource_id},true);const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);}
+function reserveWebTab(){try{const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;return tab;}catch{return null;}}
+function closeWebTab(tab){try{tab?.close()}catch{}}
+async function openWebWorkbook(f,reserved){
+ const tab=reserved===undefined?reserveWebTab():reserved;
+ try{
+  const result=await call({action:'webOpen',resourceId:f.resource_id});
+  const url=new URL(result.url);
+  if(url.origin!=='https://mybox.naver.com'||url.pathname!=='/main/web/my/doc-viewer'||url.searchParams.get('fileResourceKey')!==f.resource_id||!url.searchParams.get('resourceKey'))throw Error('MYBOX 원본 연결 주소를 확인하지 못했습니다.');
+  if(result.webEditable&&tab&&!tab.closed){tab.location.replace(url.href);return;}
+  closeWebTab(tab);
+  const d=dialog(result.webEditable?'MYBOX 원본 열기':'MYBOX 웹 편집 제한'),host=d.querySelector('[data-content]'),message=document.createElement('p');
+  message.textContent=result.webEditable?'새 창이 차단되었습니다. 아래 버튼으로 원본을 열어 주세요.':'이 엑셀은 60MB 이상이어서 한컴오피스 Web 편집 제한에 해당합니다. 자동 다운로드는 하지 않습니다.';
+  const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=result.webEditable?'MYBOX 원본 열기':'MYBOX에서 원본 확인';
+  const guide=document.createElement('p');guide.textContent='MYBOX에 로그인한 뒤 ‘한컴오피스 Web으로 편집’을 누르세요. 접근 권한은 MYBOX에서 확인합니다.';
+  host.append(message,link,guide);
+ }catch(e){closeWebTab(tab);throw e;}
+}
 async function fileDetail(f,all,propertyKey){const d=dialog(f.name),h=d.querySelector('[data-content]');h.innerHTML='<p data-message>연결정보 확인 중…</p><div data-file></div><div data-links></div><label>매물 검색<input data-property-search placeholder="동·번지 또는 매물명"></label><button data-find>검색</button><div data-options></div>';
- h.querySelector('[data-file]').innerHTML='<p>'+esc(f.path)+'</p><p>분류: '+esc(f.parsed.dong||'동 확인 필요')+' '+esc(f.parsed.lot||'번지 미분류')+'</p><div class="mb-actions"><button data-open>'+ (f.root===2?'사진 보기':'엑셀·파일 원본 다운로드')+'</button><button data-copy>폴더 경로 복사</button><a href="https://mybox.naver.com/" target="_blank" rel="noopener noreferrer">MYBOX 열기</a></div><p class="mb-note">원본 다운로드는 기존 엑셀 서식과 인쇄 설정을 그대로 보존합니다. 이 화면의 수정은 매물 연결에만 적용됩니다.</p>';
- h.querySelector('[data-open]').onclick=async()=>{try{if(f.root===2&&/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const photos=all.filter(x=>x.parent_id===f.parent_id&&/\.(jpg|jpeg|png|webp|gif)$/i.test(x.name));await gallery(photos,Math.max(0,photos.findIndex(x=>x.resource_id===f.resource_id)))}else await download(f)}catch(e){statusError(d,e)}};
+ h.querySelector('[data-file]').innerHTML='<p>'+esc(f.path)+'</p><p>분류: '+esc(f.parsed.dong||'동 확인 필요')+' '+esc(f.parsed.lot||'번지 미분류')+'</p><div class="mb-actions"><button data-open>'+ (f.root===2?'사진 보기':'MYBOX 원본 열기 · 웹 편집')+'</button><button data-copy>폴더 경로 복사</button><a href="https://mybox.naver.com/" target="_blank" rel="noopener noreferrer">MYBOX 열기</a></div><p class="mb-note">MYBOX 원본 화면에서 ‘한컴오피스 Web으로 편집’을 누르세요. 엑셀은 60MB 미만이어야 하며, MYBOX 로그인과 편집 권한이 필요합니다.</p>';
+ h.querySelector('[data-open]').onclick=async()=>{try{if(f.root===2&&/\.(jpg|jpeg|png|webp|gif)$/i.test(f.name)){const photos=all.filter(x=>x.parent_id===f.parent_id&&/\.(jpg|jpeg|png|webp|gif)$/i.test(x.name));await gallery(photos,Math.max(0,photos.findIndex(x=>x.resource_id===f.resource_id)))}else await openWebWorkbook(f)}catch(e){statusError(d,e)}};
  h.querySelector('[data-copy]').onclick=async()=>{try{await navigator.clipboard.writeText(f.path.slice(0,f.path.lastIndexOf('/')));h.querySelector('[data-message]').textContent='MYBOX 폴더 경로를 복사했습니다.'}catch(e){statusError(d,e)}};
  let links=[];
  async function load(){links=await api('lm_mybox_links?resource_id=eq.'+encodeURIComponent(f.resource_id));const candidates=await api('lm_mybox_candidates?resource_id=eq.'+encodeURIComponent(f.resource_id)+'&select=*,lm_mybox_properties(*)&limit=100');h.querySelector('[data-links]').innerHTML='<h3>연결 및 확인 후보</h3>'+ (candidates.map(c=>{const l=links.find(x=>x.property_key===c.property_key);return '<p>'+esc(c.lm_mybox_properties?.title||c.property_key)+' · '+esc(l?.decision==='manual'?'수동 확정':l?.decision==='auto'?'자동 연결':l?.decision==='rejected'?'연결 해제':'확인 필요')+' <button data-connect="'+esc(c.property_key)+'">연결 확정</button> <button data-unlink="'+esc(c.property_key)+'">연결 해제</button></p>'}).join('')||'<p>주소가 일치하는 후보가 없습니다. 아래에서 검색해서 연결하세요.</p>')+links.filter(l=>!candidates.some(c=>c.property_key===l.property_key)).map(l=>'<p>'+esc(l.property_key)+' · '+esc(l.decision)+' <button data-unlink="'+esc(l.property_key)+'">연결 해제</button></p>').join('');h.querySelector('[data-message]').textContent='수동 확정·해제는 자동 동기화 후에도 유지됩니다.';}
@@ -49,22 +65,23 @@ window.lmOpenMybox=async function(propertyKey,options={}){
 };
 setInterval(()=>{if(typeof authToken!=='undefined'&&!authToken)document.querySelectorAll('.lm-mybox-dialog').forEach(d=>d.close())},1000);
 window.lmOpenMyboxLinked=async function(propertyKey,options={}){
- const photos=options.mode==='photos',d=dialog(photos?'매물사진 보기':'매물장 열기'),host=d.querySelector('[data-content]');host.textContent='연결된 원본을 확인하는 중…';
+ const photos=options.mode==='photos',reserved=photos?null:reserveWebTab(),d=dialog(photos?'매물사진 보기':'매물장 열기'),host=d.querySelector('[data-content]');host.textContent='연결된 원본을 확인하는 중…';
  try{
   const linked=await pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc');
-  if(!d.isConnected)return;
+  if(!d.isConnected){closeWebTab(reserved);return;}
   const seen=new Set(),files=linked.map(x=>x.lm_mybox_files).filter(f=>f&&(photos?f.root===2:f.root===0||f.root===1)&&!seen.has(f.resource_id)&&seen.add(f.resource_id));
-  if(!files.length){d.close();return window.lmOpenMybox(propertyKey,options);}
+  if(!files.length){closeWebTab(reserved);d.close();return window.lmOpenMybox(propertyKey,options);}
   const active=files.filter(f=>!f.missing);
   const change=document.createElement('button');change.type='button';change.textContent='연결 변경';change.onclick=()=>{d.close();void window.lmOpenMybox(propertyKey,options)};
   if(photos){const images=active.filter(f=>/\.(jpe?g|png|webp|gif)$/i.test(f.name));if(images.length){d.close();return gallery(images,0);}}
+  if(photos||active.length!==1)closeWebTab(reserved);
   host.replaceChildren();
   for(const f of files){const row=document.createElement('p');if(f.missing){row.textContent=f.name+' · MYBOX에서 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.';}else{const button=document.createElement('button');button.type='button';button.textContent=f.name;button.onclick=()=>void open(f,button);row.append(button);}host.append(row);}
   const message=document.createElement('p');message.setAttribute('role','status');host.append(message,change);
-  async function open(f,button){if(button)button.disabled=true;message.textContent=f.name+' · 원본을 받는 중…';try{await download(f);if(d.isConnected)message.textContent='원본 다운로드를 시작했습니다. 엑셀 자동 열기는 이 PC의 브라우저 설정에 따릅니다.';}catch(e){if(d.isConnected)message.textContent=e.message;}finally{if(button)button.disabled=false;}}
-  // A single linked workbook goes straight to its original file, without another search or selection.
-  if(!photos&&active.length===1)await open(active[0],host.querySelector('button'));
- }catch(e){if(d.isConnected)host.textContent='연결된 파일 조회 실패: '+e.message;}
+  async function open(f,button,tab){if(button)button.disabled=true;message.textContent=f.name+' · MYBOX 원본을 확인하는 중…';try{await openWebWorkbook(f,tab);if(d.isConnected)message.textContent='MYBOX 원본 화면에서 한컴오피스 Web으로 편집을 누르세요.';}catch(e){if(d.isConnected)message.textContent=e.message;}finally{if(button)button.disabled=false;}}
+  if(!photos&&active.length===1)await open(active[0],host.querySelector('button'),reserved);
+ }catch(e){closeWebTab(reserved);if(d.isConnected)host.textContent='연결된 파일 조회 실패: '+e.message;}
+
 };
 function bindConnectionActions(){
  for(const button of document.querySelectorAll('[data-mybox-property][data-mybox-mode]:not([data-mybox-edit])')){

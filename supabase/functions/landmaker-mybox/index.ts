@@ -58,13 +58,18 @@ Deno.serve(async req=>{
    if(typeof body.resourceId!=='string'||typeof body.propertyKey!=='string'||!['manual','rejected'].includes(body.decision)||!Number.isInteger(body.version))return reply({error:'invalid_link'},400);
    const result=await db('rpc/lm_mybox_set_link',{p_resource:body.resourceId,p_property:body.propertyKey,p_decision:body.decision,p_version:body.version,p_user:user.id});return reply(result,result.ok?200:409);
   }
-  if(body.action!=='download'||typeof body.resourceId!=='string')return reply({error:'action'},400);
+  if(!['download','webOpen'].includes(body.action)||typeof body.resourceId!=='string')return reply({error:'action'},400);
   const rows=await db('lm_mybox_files?resource_id=eq.'+encodeURIComponent(body.resourceId)+'&missing=eq.false&limit=1',undefined,'GET');const f=rows[0];if(!f)return reply({error:'file_not_found'},404);
   // Revalidate current metadata and ancestry before retrieving any file bytes.
   let item=await mybox('drive/resources/'+encodeURIComponent(f.resource_id));if(item.type!=='file'||item.name!==f.name||item.parentId!==f.parent_id)return reply({error:'file_changed_wait_for_sync'},409);
-  const targets=[];for(let i=0;i<3;i++){const d=await mybox('search/resources/folders?'+new URLSearchParams({path:roots[i],count:'20'}));targets.push(d.resources?.find(x=>x.path===roots[i]||x.path===roots[i].slice(0,-1))?.resourceId);}
-  let parent=item.parentId,valid=false;for(let depth=0;depth<40&&parent;depth++){if(targets[f.root]===parent){valid=true;break}const folder=await mybox('drive/resources/'+encodeURIComponent(parent));if(folder.type!=='folder')break;parent=folder.parentId;}
+  const rootData=await mybox('search/resources/folders?'+new URLSearchParams({path:roots[f.root],count:'20'}));const target=rootData.resources?.find(x=>x.path===roots[f.root]||x.path===roots[f.root].slice(0,-1))?.resourceId;
+  let parent=item.parentId,valid=false;for(let depth=0;depth<40&&parent;depth++){if(target&&target===parent){valid=true;break}const folder=await mybox('drive/resources/'+encodeURIComponent(parent));if(folder.type!=='folder')break;parent=folder.parentId;}
   if(!valid)return reply({error:'outside_scope'},403);
+  if(body.action==='webOpen'){
+   if(f.root===2||!(/\.(xlsx?|csv|cell)$/i.test(f.name)))return reply({error:'web_edit_unsupported'},400);
+   const url=new URL('https://mybox.naver.com/main/web/my/doc-viewer');url.search=new URLSearchParams({resourceKey:item.parentId,fileResourceKey:f.resource_id,downloadable:'true',editable:'true'}).toString();
+   return reply({url:url.href,name:item.name,size:item.size??f.size,webEditable:Number(item.size??f.size)>0&&Number(item.size??f.size)<60*1024*1024});
+  }
   const d=await mybox('drive/files/'+encodeURIComponent(f.resource_id)+'/download');const url=new URL(d.downloadUrl);if(url.protocol!=='https:'||!/(^|\.)(naver\.com|naver\.net|navercorp\.com|ncloud\.com|pstatic\.net)$/.test(url.hostname))return reply({error:'unsupported_download_host'},502);
   const bytes=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});if(!bytes.ok)return reply({error:'download_failed'},502);
   const image=/\.(jpe?g|png|webp|gif)$/i.test(f.name);return new Response(bytes.body,{headers:{...cors,'Content-Type':image?(bytes.headers.get('Content-Type')||'application/octet-stream'):'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(image?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name)}});
