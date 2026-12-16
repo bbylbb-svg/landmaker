@@ -4,7 +4,7 @@ const roots=['매매물건','임대물건','물건사진'];let viewer=null,refre
 async function api(path,body,method='GET',prefer='return=representation'){
  await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/rest/v1/'+path,{method,headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json',Prefer:prefer},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('공동물건장 조회 오류 ('+r.status+')');if(r.status===204)return null;const t=await r.text();return t?JSON.parse(t):null;
 }
-async function call(body,blob=false){await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/functions/v1/landmaker-mybox',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error==='conflict'?'다른 직원이 수정했습니다. 닫고 다시 열어주세요.':d.error||'파일 열기 실패 ('+r.status+')')}return blob?r.blob():r.json();}
+async function call(body,blob=false){await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/functions/v1/landmaker-mybox',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error==='conflict'?'다른 직원이 수정했습니다. 닫고 다시 열어주세요.':({'file_changed_wait_for_sync':'파일명이 바뀌었거나 이동되었습니다. 자동 동기화 후 다시 열어 주세요.','file_not_found':'MYBOX에서 파일을 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.','request_failed':'원본 파일을 확인하지 못했습니다. MYBOX에서 삭제·이동되었는지 또는 서버 연결 상태를 확인하세요.'}[d.error]||d.error||'파일 열기 실패 ('+r.status+')'))}return blob?r.blob():r.json();}
 async function pages(table,query='',onPage){let all=[];for(let offset=0;offset<100000;offset+=1000){const batch=await api(table+'?'+query+(query?'&':'')+'limit=1000&offset='+offset);all.push(...batch);onPage?.(all);if(batch.length<1000)return all}throw Error('전체 조회 한도 초과');}
 function dialog(title){const d=document.createElement('dialog');d.className='lm-mybox-dialog';d.innerHTML='<header><h2>'+esc(title)+'</h2><button type="button" data-close>닫기</button></header><div data-content></div>';document.body.append(d);d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();return d;}
 function statusError(d,e){const p=d.querySelector('[data-message]')||d.querySelector('[data-content]');p.textContent=e.message;}
@@ -48,5 +48,30 @@ window.lmOpenMybox=async function(propertyKey,options={}){
  const authWatch=setInterval(()=>{if(!authToken)d.close()},1000);d.addEventListener('close',()=>{clearInterval(refreshTimer);clearInterval(authWatch);clearTimeout(saveTimer);rows=[];links=[];viewer=null});
 };
 setInterval(()=>{if(typeof authToken!=='undefined'&&!authToken)document.querySelectorAll('.lm-mybox-dialog').forEach(d=>d.close())},1000);
-document.addEventListener('click',e=>{const photo=e.target.closest?.('[data-mybox-photos]');if(photo){e.preventDefault();e.stopPropagation();void window.lmOpenMyboxPhotos(photo.dataset.myboxPhotos);return}const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();void window.lmOpenMybox(b.dataset.myboxProperty,{mode:b.dataset.myboxMode,keyword:b.dataset.myboxKeyword})}});
+window.lmOpenMyboxLinked=async function(propertyKey,options={}){
+ const photos=options.mode==='photos',d=dialog(photos?'매물사진 보기':'매물장 열기'),host=d.querySelector('[data-content]');host.textContent='연결된 원본을 확인하는 중…';
+ try{
+  const linked=await pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc');
+  if(!d.isConnected)return;
+  const seen=new Set(),files=linked.map(x=>x.lm_mybox_files).filter(f=>f&&(photos?f.root===2:f.root===0||f.root===1)&&!seen.has(f.resource_id)&&seen.add(f.resource_id));
+  if(!files.length){d.close();return window.lmOpenMybox(propertyKey,options);}
+  const active=files.filter(f=>!f.missing);
+  const change=document.createElement('button');change.type='button';change.textContent='연결 변경';change.onclick=()=>{d.close();void window.lmOpenMybox(propertyKey,options)};
+  if(photos){const images=active.filter(f=>/\.(jpe?g|png|webp|gif)$/i.test(f.name));if(images.length){d.close();return gallery(images,0);}}
+  host.replaceChildren();
+  for(const f of files){const row=document.createElement('p');if(f.missing){row.textContent=f.name+' · MYBOX에서 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.';}else{const button=document.createElement('button');button.type='button';button.textContent=f.name;button.onclick=()=>void open(f,button);row.append(button);}host.append(row);}
+  const message=document.createElement('p');message.setAttribute('role','status');host.append(message,change);
+  async function open(f,button){if(button)button.disabled=true;message.textContent=f.name+' · 원본을 받는 중…';try{await download(f);if(d.isConnected)message.textContent='원본 다운로드를 시작했습니다. 엑셀 자동 열기는 이 PC의 브라우저 설정에 따릅니다.';}catch(e){if(d.isConnected)message.textContent=e.message;}finally{if(button)button.disabled=false;}}
+  // A single linked workbook goes straight to its original file, without another search or selection.
+  if(!photos&&active.length===1)await open(active[0],host.querySelector('button'));
+ }catch(e){if(d.isConnected)host.textContent='연결된 파일 조회 실패: '+e.message;}
+};
+function bindConnectionActions(){
+ for(const button of document.querySelectorAll('[data-mybox-property][data-mybox-mode]:not([data-mybox-edit])')){
+  if(button.nextElementSibling?.hasAttribute('data-mybox-edit'))continue;
+  const edit=button.cloneNode(false);edit.dataset.myboxEdit='true';edit.textContent='연결 변경';edit.className='alt';button.after(edit);
+ }
+}
+let connectionBindTimer;new MutationObserver(()=>{clearTimeout(connectionBindTimer);connectionBindTimer=setTimeout(bindConnectionActions,50)}).observe(document.body,{childList:true,subtree:true});bindConnectionActions();
+document.addEventListener('click',e=>{const photo=e.target.closest?.('[data-mybox-photos]');if(photo){e.preventDefault();e.stopPropagation();void window.lmOpenMyboxPhotos(photo.dataset.myboxPhotos);return}const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();const options={mode:b.dataset.myboxMode,keyword:b.dataset.myboxKeyword};if(b.dataset.myboxMode&&!b.hasAttribute('data-mybox-edit'))void window.lmOpenMyboxLinked(b.dataset.myboxProperty,options);else void window.lmOpenMybox(b.dataset.myboxProperty,options)}});
 })();
