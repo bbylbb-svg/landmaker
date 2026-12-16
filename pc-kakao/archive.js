@@ -66,6 +66,10 @@ function kakaoCloud(){
     rows.push(...batch);onPage?.(rows);if(batch.length<500)return rows;
    }
   },
+  async changes(after){
+   let cursor=String(after||'0'),all=[];
+   for(;;){const batch=await call('messages','?revision=gt.'+cursor+'&order=revision.asc,id.asc&limit=500');all.push(...batch);if(batch.length)cursor=String(batch[batch.length-1].revision);if(batch.length<500)return {rows:all,cursor};}
+  },
   async write(table,rows,merge=false){
    for(let i=0;i<rows.length;i+=50)await call(table,'',rows.slice(i,i+50),merge);
   }
@@ -162,31 +166,32 @@ async function mountLiveLink(host,scope,cloud,onAdded){
  }catch(error){report('파일 연결 설정을 읽지 못했습니다. 다시 연결하세요.');}
 }
 
-async function view(host,scope='직원',openMessage,cloud=null){host.innerHTML=`<section class="panel"><h2>PC 카톡 · 업무대화 보관</h2>${cloud?`<p>새로 가져온 업무방 대화는 직원 공용으로 저장되며 자동 동기화됩니다. 입력확인과 북마크는 이보배 계정에서만 수정할 수 있습니다.</p><div class="row"><button type="button" data-cloud-reload>공용 대화 새로고침</button><button type="button" class="alt" data-cloud-publish>이 PC의 기존 업무대화 공유</button><small role="status" data-cloud-status></small></div>`:''}<details style="margin-bottom:14px"><summary>기존 자동수집 파일 연결 (선택)</summary><button type="button" class="alt" data-kakao-live-enable>기존 파일 연결 기능 열기</button><section data-kakao-live></section></details><section data-kakao-upload-top aria-label="카톡 파일 추가" style="border:1px solid #cce1e3;border-radius:8px;padding:12px;margin-bottom:14px"><label>업무방 이름<input data-kakao-room placeholder="원문에서 자동 인식 · 없으면 기존 업무방 이름 입력" list="lmKakaoRoomNames"></label><datalist id="lmKakaoRoomNames" data-kakao-room-names></datalist><div data-kakao-filename-guide style="padding:12px;border:1px solid #9bc5c5;border-radius:8px;background:#eff8f7;margin:12px 0"><b>카톡 파일 업로드 안내</b><p>카톡에서 내보낸 TXT를 이름을 바꾸지 않고 그대로 올려도 됩니다. 업무방 이름은 파일 내용에서 인식하고, 기존 대화는 유지하며 새 대화만 추가합니다.</p><div class="row"><input type="text" data-kakao-filename readonly aria-label="복사용 카톡 파일명" value="광장지인_업무단톡방.txt" style="max-width:340px;user-select:text"><button type="button" data-kakao-copy-filename>파일명 복사</button></div><small data-kakao-copy-status role="status">파일명을 마우스로 선택해서 복사할 수도 있습니다.</small></div><label>카카오톡 내보내기 TXT / 카톡자료 백업 JSON<input type="file" data-kakao-file accept=".txt,.json"></label><button type="button" class="alt" data-kakao-refresh>카톡 내용 새로고침</button><p class="muted">파일을 선택하면 바로 보관합니다. 같은 파일을 다시 올려도 중복은 제외합니다. 업로드 결과와 공용 저장 상태를 아래에서 확인하세요.</p><p data-kakao-preview-status role="status"></p><div data-kakao-legacy hidden style="padding:12px;border:1px solid #b7d0d5"><p>같은 대화가 들어 있는 기존 파일명 방을 찾았습니다. 같은 업무방인지 확인하고 연결하면 원문을 지우지 않고 중복 표시를 줄일 수 있습니다.</p><div data-kakao-legacy-options></div><button type="button" data-kakao-link-rooms>선택한 기존 방 연결 후 보관</button><button type="button" class="alt" data-kakao-separate>별도 방으로 보관</button></div></section><section data-kakao-search-area aria-label="보관 대화 검색"><div data-kakao-fixed-tools aria-label="북마크 및 대화 검색" style="position:sticky;top:0;z-index:5;background:#fff;padding-bottom:2px;box-shadow:0 4px 8px #173d4412"><div data-kakao-bookmark-bar style="background:#eaf6f5;border:1px solid #90bdc3;border-radius:8px;padding:12px"><b>대화 북마크 · 여러 개 저장</b><p data-kakao-bookmark-label>아직 북마크가 없습니다. 입력을 마친 대화에서 ‘여기까지 입력’을 누르세요.</p><select data-kakao-bookmark-select aria-label="저장한 북마크 선택" style="max-width:100%;margin-bottom:8px"><option value="">저장한 북마크 없음</option></select><button type="button" data-kakao-bookmark-go disabled>북마크로 이동 · 이어서 입력</button> <button type="button" class="alt" data-kakao-bookmark-clear disabled>북마크 해제</button></div><div class="row"><input data-kakao-query type="search" placeholder="지번 · 업체명 · 전화번호 · 대화내용 검색" aria-label="카톡 대화 검색" style="min-width:280px;flex:1"><select data-kakao-author-filter aria-label="작성자 선택"><option value="">전체 작성자</option></select><select data-kakao-room-filter aria-label="업무방 선택"><option value="">전체 업무방</option></select><button type="button" data-kakao-find>검색</button><button type="button" class="alt" data-kakao-completed aria-pressed="false">입력완료만 보기</button><button type="button" data-kakao-backup>카톡자료 백업</button></div></div><p data-kakao-status role="status"></p><p data-kakao-receipt role="status" style="color:#075c60;font-weight:700"></p><div data-kakao-results></div><div class="row"><button type="button" data-kakao-prev>위쪽 대화 더 보기</button><button type="button" data-kakao-next>아래쪽 대화 더 보기</button></div></section><hr><details data-kakao-import><summary>가져온 파일 원문 / 연결 확인 (읽기 전용)</summary><p>파일을 선택하면 원문 그대로 자동 보관하고, 이미 보관된 대화는 제외해 새 대화만 추가합니다. 원문은 수정할 수 없습니다.</p><label>대화 원문 · 읽기 전용<textarea data-kakao-raw readonly aria-readonly="true" spellcheck="false" rows="8" style="max-height:300px;overflow:auto;background:#f5f8f9" placeholder="파일을 선택하면 원문이 표시됩니다. 수정할 수 없습니다."></textarea></label><div class="row"><button type="button" data-kakao-preview>내용 미리보기</button><button type="button" data-kakao-save disabled>미리본 내용 보관</button></div><pre data-kakao-preview-text style="white-space:pre-wrap;max-height:250px;overflow:auto"></pre></details><p class="muted">동기화 후 다른 직원과 컴퓨터에서도 대화를 볼 수 있습니다. 대화 내용은 매물·고객·일정에 자동 등록되지 않습니다.</p></section>`;const $=q=>host.querySelector(q);let rows=[],preview=[],page=0,sourceText='',sourceMessages=null,manualRoom='',rangeStart=0,rangeEnd=100,completedOnly=false,uploadBusy=false;
+async function view(host,scope='직원',openMessage,cloud=null){const viewToken={};host.__lmKakaoView=viewToken;const active=()=>host.isConnected&&host.__lmKakaoView===viewToken;host.innerHTML=`<section class="panel"><h2>PC 카톡 · 업무대화 보관</h2>${cloud?`<p>새로 가져온 업무방 대화는 직원 공용으로 저장되며 자동 동기화됩니다. 입력확인은 직원 공용이며 이보배 계정에서 수정합니다. 북마크는 내 계정에만 저장되며 내 다른 기기에서도 이어서 볼 수 있습니다.</p><div class="row"><button type="button" data-cloud-reload>공용 대화 새로고침</button><button type="button" class="alt" data-cloud-publish>이 PC의 기존 업무대화 공유</button><small role="status" data-cloud-status></small></div>`:''}<details style="margin-bottom:14px"><summary>기존 자동수집 파일 연결 (선택)</summary><button type="button" class="alt" data-kakao-live-enable>기존 파일 연결 기능 열기</button><section data-kakao-live></section></details><section data-kakao-upload-top aria-label="카톡 파일 추가" style="border:1px solid #cce1e3;border-radius:8px;padding:12px;margin-bottom:14px"><label>업무방 이름<input data-kakao-room placeholder="원문에서 자동 인식 · 없으면 기존 업무방 이름 입력" list="lmKakaoRoomNames"></label><datalist id="lmKakaoRoomNames" data-kakao-room-names></datalist><div data-kakao-filename-guide style="padding:12px;border:1px solid #9bc5c5;border-radius:8px;background:#eff8f7;margin:12px 0"><b>카톡 파일 업로드 안내</b><p>카톡에서 내보낸 TXT를 이름을 바꾸지 않고 그대로 올려도 됩니다. 업무방 이름은 파일 내용에서 인식하고, 기존 대화는 유지하며 새 대화만 추가합니다.</p><div class="row"><input type="text" data-kakao-filename readonly aria-label="복사용 카톡 파일명" value="광장지인_업무단톡방.txt" style="max-width:340px;user-select:text"><button type="button" data-kakao-copy-filename>파일명 복사</button></div><small data-kakao-copy-status role="status">파일명을 마우스로 선택해서 복사할 수도 있습니다.</small></div><label>카카오톡 내보내기 TXT / 카톡자료 백업 JSON<input type="file" data-kakao-file accept=".txt,.json"></label><button type="button" class="alt" data-kakao-refresh>카톡 내용 새로고침</button><p class="muted">파일을 선택하면 바로 보관합니다. 같은 파일을 다시 올려도 중복은 제외합니다. 업로드 결과와 공용 저장 상태를 아래에서 확인하세요.</p><p data-kakao-preview-status role="status"></p><div data-kakao-legacy hidden style="padding:12px;border:1px solid #b7d0d5"><p>같은 대화가 들어 있는 기존 파일명 방을 찾았습니다. 같은 업무방인지 확인하고 연결하면 원문을 지우지 않고 중복 표시를 줄일 수 있습니다.</p><div data-kakao-legacy-options></div><button type="button" data-kakao-link-rooms>선택한 기존 방 연결 후 보관</button><button type="button" class="alt" data-kakao-separate>별도 방으로 보관</button></div></section><section data-kakao-search-area aria-label="보관 대화 검색"><div data-kakao-fixed-tools aria-label="북마크 및 대화 검색" style="position:sticky;top:0;z-index:5;background:#fff;padding-bottom:2px;box-shadow:0 4px 8px #173d4412"><div data-kakao-bookmark-bar style="background:#eaf6f5;border:1px solid #90bdc3;border-radius:8px;padding:12px"><b>내 북마크 · 여러 개 저장</b><p data-kakao-bookmark-label>아직 북마크가 없습니다. 입력을 마친 대화에서 ‘여기까지 입력’을 누르세요.</p><select data-kakao-bookmark-select aria-label="저장한 북마크 선택" style="max-width:100%;margin-bottom:8px"><option value="">저장한 북마크 없음</option></select><button type="button" data-kakao-bookmark-go disabled>북마크로 이동 · 이어서 입력</button> <button type="button" class="alt" data-kakao-bookmark-clear disabled>북마크 해제</button></div><div class="row"><input data-kakao-query type="search" placeholder="지번 · 업체명 · 전화번호 · 대화내용 검색" aria-label="카톡 대화 검색" style="min-width:280px;flex:1"><select data-kakao-author-filter aria-label="작성자 선택"><option value="">전체 작성자</option></select><select data-kakao-room-filter aria-label="업무방 선택"><option value="">전체 업무방</option></select><button type="button" data-kakao-find>검색</button><button type="button" class="alt" data-kakao-completed aria-pressed="false">입력완료만 보기</button><button type="button" data-kakao-backup>카톡자료 백업</button></div></div><p data-kakao-status role="status"></p><p data-kakao-receipt role="status" style="color:#075c60;font-weight:700"></p><div data-kakao-results></div><div class="row"><button type="button" data-kakao-prev>위쪽 대화 더 보기</button><button type="button" data-kakao-next>아래쪽 대화 더 보기</button></div></section><hr><details data-kakao-import><summary>가져온 파일 원문 / 연결 확인 (읽기 전용)</summary><p>파일을 선택하면 원문 그대로 자동 보관하고, 이미 보관된 대화는 제외해 새 대화만 추가합니다. 원문은 수정할 수 없습니다.</p><label>대화 원문 · 읽기 전용<textarea data-kakao-raw readonly aria-readonly="true" spellcheck="false" rows="8" style="max-height:300px;overflow:auto;background:#f5f8f9" placeholder="파일을 선택하면 원문이 표시됩니다. 수정할 수 없습니다."></textarea></label><div class="row"><button type="button" data-kakao-preview>내용 미리보기</button><button type="button" data-kakao-save disabled>미리본 내용 보관</button></div><pre data-kakao-preview-text style="white-space:pre-wrap;max-height:250px;overflow:auto"></pre></details><p class="muted">동기화 후 다른 직원과 컴퓨터에서도 대화를 볼 수 있습니다. 대화 내용은 매물·고객·일정에 자동 등록되지 않습니다.</p></section>`;const $=q=>host.querySelector(q);let rows=[],preview=[],page=0,sourceText='',sourceMessages=null,manualRoom='',rangeStart=0,rangeEnd=100,completedOnly=false,uploadBusy=false;
 const bookmarkKey='landmaker-kakao-progress-'+scope;let bookmarks=[],bookmark=null;try{const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');bookmarks=Array.isArray(saved)?saved:saved?[saved]:[];bookmark=bookmarks[0]||null}catch{}
 const canMark=!cloud||String(scope).trim()==='이보배';
+if(cloud){bookmarks=[];bookmark=null;}
+let lastMarks=[],lastBookmarks=[],sharedMemos=new Map(),mutationEpoch=0,marksFlight=null,messagesLoaded=false,messageCursor='0';
+const pendingMemos=new Set(),memoDrafts=new Map();let localDirty=true;
 const cloudStatus=message=>{const el=$('[data-cloud-status]');if(el)el.textContent=message;};
 async function cloudMark(id,kind,enabled){
- if(!canMark)throw Error('이보배 계정에서만 수정할 수 있습니다.');
+ if(kind==='checked'&&!canMark)throw Error('이보배 계정에서만 입력확인을 수정할 수 있습니다.');
  const row=rows.find(x=>x.id===id);
  if(!row)throw Error('대화를 찾지 못했어요.');
- if(row.cloudId){
-  await cloud.write('marks',[{message_id:row.cloudId,kind,enabled}],true);
-  return;
- }
- if(kind==='checked'){
-  const local=new Set(JSON.parse(localStorage.getItem(checkedKey)||'[]'));
-  if(enabled)local.add(id);else local.delete(id);
-  localStorage.setItem(checkedKey,JSON.stringify([...local]));
- }else{
-  const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');
-  const local=(Array.isArray(saved)?saved:saved?[saved]:[]).filter(b=>b.id!==id);
-  if(enabled)local.unshift({...row,preview:String(row.text||'').slice(0,80)});
-  localStorage.setItem(bookmarkKey,JSON.stringify(local));
- }
+ mutationEpoch++;
+ try{
+  if(!row.cloudId){const [shared]=await kakaoSharedRows([row]);await cloud.write('messages',[shared]);row.cloudId=shared.id;}
+  if(kind==='bookmark'){
+   await cloud.write('bookmarks',[{message_id:row.cloudId,enabled}],true);
+   lastBookmarks=[...lastBookmarks.filter(x=>x.message_id!==row.cloudId),{message_id:row.cloudId,enabled}];
+  }else{
+   await cloud.write('marks',[{message_id:row.cloudId,kind,enabled}],true);
+   lastMarks=[...lastMarks.filter(x=>x.message_id!==row.cloudId||x.kind!==kind),{message_id:row.cloudId,kind,enabled}];
+  }
+ }finally{mutationEpoch++;}
+
 }
 const sameMark=(x,b)=>!!b&&(x.id===b.id||(!x.id&&signature(scope,x)===b.signature));
-function bookmarkLabel(){const select=$('[data-kakao-bookmark-select]');select.innerHTML=bookmarks.length?bookmarks.map((b,i)=>`<option value="${i}">${esc([b.room,b.date,b.time,b.author,b.preview].filter(Boolean).join(' · '))}</option>`).join(''):'<option value="">저장한 북마크 없음</option>';if(bookmark)select.value=String(bookmarks.indexOf(bookmark));$('[data-kakao-bookmark-label]').textContent=bookmarks.length?'북마크 '+bookmarks.length+'개 · 목록에서 선택한 뒤 이동하거나 해당 북마크만 해제할 수 있습니다.':'대화마다 ‘☆ 북마크 추가’를 눌러 여러 개 저장하세요.';$('[data-kakao-bookmark-go]').disabled=!bookmark;$('[data-kakao-bookmark-clear]').disabled=!bookmark||!canMark}
+function bookmarkLabel(){const select=$('[data-kakao-bookmark-select]');select.innerHTML=bookmarks.length?bookmarks.map((b,i)=>`<option value="${i}">${esc([b.room,b.date,b.time,b.author,b.preview].filter(Boolean).join(' · '))}</option>`).join(''):'<option value="">저장한 북마크 없음</option>';if(bookmark)select.value=String(bookmarks.indexOf(bookmark));$('[data-kakao-bookmark-label]').textContent=bookmarks.length?'북마크 '+bookmarks.length+'개 · 목록에서 선택한 뒤 이동하거나 해당 북마크만 해제할 수 있습니다.':'대화마다 ‘☆ 북마크 추가’를 눌러 여러 개 저장하세요.';$('[data-kakao-bookmark-go]').disabled=!bookmark;$('[data-kakao-bookmark-clear]').disabled=!bookmark}
 const marked=x=>bookmarks.some(b=>sameMark(x,b));
 const checkedKey='landmaker-kakao-checked-'+scope;let checked=new Set();try{const stored=JSON.parse(localStorage.getItem(checkedKey)||'[]');if(Array.isArray(stored))checked=new Set(stored.filter(x=>typeof x==='string'));}catch{}
 const status=t=>$('[data-kakao-status]').textContent=t;
@@ -195,32 +200,33 @@ const photoMessage=text=>/^(?:사진(?:\s*\d+장|을 보냈습니다[.!]?)?|\[�
 function photoMemo(row){
  if(!photoMessage(row.text))return '';
  let memo='';
- try{memo=localStorage.getItem(photoMemoKey(row.id))||''}catch{}
+ try{memo=memoDrafts.has(row.id)?memoDrafts.get(row.id):sharedMemos.has(row.cloudId)?sharedMemos.get(row.cloudId):(localStorage.getItem(photoMemoKey(row.id))||'')}catch{}
  return `<form data-kakao-photo-memo="${esc(row.id)}" style="clear:both;margin-top:6px"><label style="font-size:.85em">사진 메모<input name="memo" value="${esc(memo)}" placeholder="예: 창고 출입구 사진" maxlength="160" style="padding:4px 8px"></label><button type="submit" class="alt" style="font-size:.85em;padding:4px 8px">저장</button> <small role="status"></small></form>`;
 }
-$('[data-kakao-results]').addEventListener('submit',event=>{
- const form=event.target.closest('[data-kakao-photo-memo]');
- if(!form)return;
- event.preventDefault();
- const memo=form.elements.memo.value.trim();
- const key=photoMemoKey(form.dataset.kakaoPhotoMemo);
- const feedback=form.querySelector('[role=status]');
+$('[data-kakao-results]').addEventListener('submit',async event=>{
+ const form=event.target.closest('[data-kakao-photo-memo]');if(!form)return;event.preventDefault();
+ const row=rows.find(x=>x.id===form.dataset.kakaoPhotoMemo);if(!row||pendingMemos.has(row.id))return;
+ const memo=form.elements.memo.value.trim(),feedback=form.querySelector('[role=status]'),button=form.querySelector('button');
+ pendingMemos.add(row.id);button.disabled=true;mutationEpoch++;
  try{
-   if(memo)localStorage.setItem(key,memo);
-   else localStorage.removeItem(key);
-   form.elements.memo.value=memo;
-   feedback.textContent='저장됨';
- }catch{feedback.textContent='저장 실패'}
+  if(cloud){
+   if(!row.cloudId){const [shared]=await kakaoSharedRows([row]);await cloud.write('messages',[shared]);row.cloudId=shared.id;}
+   await cloud.write('memos',[{message_id:row.cloudId,memo}],true);sharedMemos.set(row.cloudId,memo);
+  }
+  // Keep the local copy for recovery; blank text is also synchronized as an explicit removal.
+  localStorage.setItem(photoMemoKey(row.id),memo);memoDrafts.delete(row.id);form.elements.memo.value=memo;form.elements.memo.dataset.dirty='false';feedback.textContent=cloud?'공용 저장 완료':'저장됨';
+ }catch(error){feedback.textContent='저장 실패 · '+error.message}
+ finally{pendingMemos.delete(row.id);button.disabled=false;mutationEpoch++;}
 });
 $('[data-kakao-results]').addEventListener('input',event=>{
  const form=event.target.closest('[data-kakao-photo-memo]');
- if(form)form.querySelector('[role=status]').textContent='저장 전';
+ if(form){memoDrafts.set(form.dataset.kakaoPhotoMemo,form.elements.memo.value);form.elements.memo.dataset.dirty='true';form.querySelector('[role=status]').textContent='저장 전';}
 });
 
 $('[data-kakao-results]').onchange=async e=>{const box=e.target.closest('[data-kakao-checked]');if(!box)return;const next=new Set(checked),id=box.dataset.kakaoChecked;if(box.checked)next.add(id);else next.delete(id);try{if(cloud){box.disabled=true;await cloudMark(id,'checked',box.checked);box.disabled=false;checked[box.checked?'add':'delete'](id);}else{localStorage.setItem(checkedKey,JSON.stringify([...next]));checked=next;}const card=box.closest('[data-kakao-message-id]');card.style.background=box.checked?'#eeeeee':'#ffffff';card.dataset.inputChecked=String(box.checked);if(completedOnly||box.checked&&!normal($('[data-kakao-query]').value))draw(null,2);}catch(error){box.disabled=!canMark;box.checked=checked.has(id);status('입력확인 체크 저장 실패: '+error.message);}};
 $('[data-kakao-bookmark-select]').onchange=e=>{bookmark=bookmarks[Number(e.target.value)]||null;bookmarkLabel()};
 $('[data-kakao-bookmark-go]').onclick=()=>{if(!bookmark)return;const x=rows.find(r=>sameMark(r,bookmark));if(!x){status('북마크 대화를 찾지 못했습니다. 해당 대화가 들어 있는 카톡 파일을 가져오세요.');return}$('[data-kakao-query]').value='';$('[data-kakao-room-filter]').value=x.room;$('[data-kakao-author-filter]').value='';draw(x.id);const card=[...host.querySelectorAll('[data-kakao-message-id]')].find(c=>c.dataset.kakaoMessageId===x.id);card?.scrollIntoView?.({block:'center'});card?.setAttribute('tabindex','-1');card?.focus?.({preventScroll:true})};
-$('[data-kakao-bookmark-clear]').onclick=async()=>{if(!bookmark||!canMark)return;try{const selected=bookmark;if(cloud)await cloudMark(selected.id,'bookmark',false);const next=bookmarks.filter(b=>b!==selected);if(!cloud)localStorage.setItem(bookmarkKey,JSON.stringify(next));bookmarks=next;bookmark=bookmarks[0]||null;bookmarkLabel();draw()}catch(error){status('북마크 해제 실패: '+error.message)}};
+$('[data-kakao-bookmark-clear]').onclick=async()=>{if(!bookmark)return;try{const selected=bookmark;if(cloud)await cloudMark(selected.id,'bookmark',false);const next=bookmarks.filter(b=>b!==selected);if(!cloud)localStorage.setItem(bookmarkKey,JSON.stringify(next));bookmarks=next;bookmark=bookmarks[0]||null;bookmarkLabel();draw()}catch(error){status('북마크 해제 실패: '+error.message)}};
 bookmarkLabel();
 $('[data-kakao-filename]').onclick=e=>e.target.select();
 $('[data-kakao-copy-filename]').onclick=async()=>{const input=$('[data-kakao-filename]'),message=$('[data-kakao-copy-status]');input.focus();input.select();try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(input.value);message.textContent='파일명을 복사했습니다.'}else if(document.execCommand?.('copy'))message.textContent='파일명을 복사했습니다.';else message.textContent='파일명이 선택됐습니다. Ctrl+C로 복사하세요.'}catch{message.textContent='파일명이 선택됐습니다. Ctrl+C로 복사하세요.'}};
@@ -230,62 +236,61 @@ $('[data-kakao-results]').addEventListener('click',event=>{
  const message=rows.find(row=>row.id===button.dataset.kakaoOpen);
  if(message)openMessage?.(message,scope);
 });
-function draw(jumpId,extend=0){const q=normal($('[data-kakao-query]').value),room=$('[data-kakao-room-filter]').value,author=$('[data-kakao-author-filter]').value,filtered=rows.filter(x=>(x.id===jumpId||(completedOnly?checked.has(x.id):q||!checked.has(x.id)))&&(!room||x.room===room)&&(!author||x.author===author)&&(!q||normal([x.room,x.author,x.date,x.time,x.text].join(' ')).includes(q))).sort((a,b)=>(b.date+' '+timeKey(b.time)).localeCompare(a.date+' '+timeKey(a.time)));if(jumpId){const index=filtered.findIndex(x=>x.id===jumpId);rangeStart=Math.max(0,index-50);rangeEnd=Math.min(filtered.length,index+51)}else if(extend===2){rangeEnd=Math.min(filtered.length,rangeEnd);if(rangeStart>=rangeEnd)rangeStart=Math.max(0,rangeEnd-100)}else if(extend<0)rangeStart=Math.max(0,rangeStart-100);else if(extend===1)rangeEnd=Math.min(filtered.length,rangeEnd+100);else if(!extend){rangeStart=page*100;rangeEnd=Math.min(filtered.length,rangeStart+100)}status('보관 '+rows.length+'건 · 대화 '+filtered.length+'건 · '+(filtered.length?rangeStart+1:0)+'~'+rangeEnd+'번째 표시 · 앞뒤 대화 계속 불러오기');$('[data-kakao-results]').innerHTML=filtered.slice(rangeStart,rangeEnd).map(x=>`<article data-kakao-message-id="${esc(x.id)}" style="border:${marked(x)?'3px solid #087f83':'1px solid #d9e6e9'};border-radius:8px;padding:12px;margin:10px 0;background:${checked.has(x.id)?'#eeeeee':'#ffffff'}" data-input-checked="${checked.has(x.id)}"><div data-kakao-actions style="float:right;display:flex;align-items:center;gap:10px;margin:0 0 8px 12px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:14px"><input type="checkbox" data-kakao-checked="${esc(x.id)}" aria-label="이 대화 입력확인" ${checked.has(x.id)?'checked':''} ${canMark?'':'disabled'} style="width:18px;height:18px;margin:0">입력확인</label><button type="button" data-kakao-mark="${esc(x.id)}" ${canMark?'':'disabled'} style="margin:0">${marked(x)?'★ 북마크 저장됨':'☆ 북마크 추가'}</button></div><b>${esc(x.room)} · ${esc(x.author)}</b><small style="display:block">${esc(x.date||'원문 날짜 미확인')} ${esc(x.time)} · ${esc(x.source)}</small>${openMessage?`<button type="button" class="alt" data-kakao-open="${esc(x.id)}" title="고객·매물 연결" style="display:block;clear:both;width:100%;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">${esc(x.text)}</button>`:`<div style="white-space:pre-wrap;margin-top:8px">${esc(x.text)}</div>`}${photoMemo(x)}</article>`).join('')||'<p>검색 결과가 없습니다.</p>';for(const button of host.querySelectorAll('[data-kakao-mark]'))button.onclick=async()=>{const x=rows.find(r=>r.id===button.dataset.kakaoMark);if(!x||!canMark)return;const next={id:x.id,signature:signature(scope,x),room:x.room,date:x.date,time:x.time,author:x.author,preview:x.text.slice(0,80),query:$('[data-kakao-query]').value,roomFilter:$('[data-kakao-room-filter]').value,authorFilter:$('[data-kakao-author-filter]').value,at:new Date().toISOString()};try{if(cloud)await cloudMark(x.id,'bookmark',true);const existing=bookmarks.find(b=>sameMark(x,b));const all=existing?bookmarks:[next,...bookmarks];if(!cloud)localStorage.setItem(bookmarkKey,JSON.stringify(all));bookmarks=all;bookmark=existing||next;bookmarkLabel();draw(null,2);const card=[...host.querySelectorAll('[data-kakao-message-id]')].find(c=>c.dataset.kakaoMessageId===x.id);card?.scrollIntoView?.({block:'center'});}catch(error){status('북마크 저장 실패: '+error.message)}};$('[data-kakao-prev]').disabled=rangeStart===0;$('[data-kakao-next]').disabled=rangeEnd>=filtered.length}
+function draw(jumpId,extend=0){if(!active())return;const focused=document.activeElement?.closest?.('[data-kakao-photo-memo]'),focusedId=focused?.dataset.kakaoPhotoMemo,start=focused?.elements.memo.selectionStart,end=focused?.elements.memo.selectionEnd;const q=normal($('[data-kakao-query]').value),room=$('[data-kakao-room-filter]').value,author=$('[data-kakao-author-filter]').value,filtered=rows.filter(x=>(x.id===jumpId||(completedOnly?checked.has(x.id):q||!checked.has(x.id)))&&(!room||x.room===room)&&(!author||x.author===author)&&(!q||normal([x.room,x.author,x.date,x.time,x.text].join(' ')).includes(q))).sort((a,b)=>(b.date+' '+timeKey(b.time)).localeCompare(a.date+' '+timeKey(a.time)));if(jumpId){const index=filtered.findIndex(x=>x.id===jumpId);rangeStart=Math.max(0,index-50);rangeEnd=Math.min(filtered.length,index+51)}else if(extend===2){rangeEnd=Math.min(filtered.length,Math.max(rangeEnd,rangeStart+100));if(rangeStart>=rangeEnd)rangeStart=Math.max(0,rangeEnd-100)}else if(extend<0)rangeStart=Math.max(0,rangeStart-100);else if(extend===1)rangeEnd=Math.min(filtered.length,rangeEnd+100);else if(!extend){rangeStart=page*100;rangeEnd=Math.min(filtered.length,rangeStart+100)}status('보관 '+rows.length+'건 · 대화 '+filtered.length+'건 · '+(filtered.length?rangeStart+1:0)+'~'+rangeEnd+'번째 표시 · 앞뒤 대화 계속 불러오기');$('[data-kakao-results]').innerHTML=filtered.slice(rangeStart,rangeEnd).map(x=>`<article data-kakao-message-id="${esc(x.id)}" style="border:${marked(x)?'3px solid #087f83':'1px solid #d9e6e9'};border-radius:8px;padding:12px;margin:10px 0;background:${checked.has(x.id)?'#eeeeee':'#ffffff'}" data-input-checked="${checked.has(x.id)}"><div data-kakao-actions style="float:right;display:flex;align-items:center;gap:10px;margin:0 0 8px 12px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:14px"><input type="checkbox" data-kakao-checked="${esc(x.id)}" aria-label="이 대화 입력확인" ${checked.has(x.id)?'checked':''} ${canMark?'':'disabled'} style="width:18px;height:18px;margin:0">입력확인</label><button type="button" data-kakao-mark="${esc(x.id)}" style="margin:0">${marked(x)?'★ 북마크 저장됨':'☆ 북마크 추가'}</button></div><b>${esc(x.room)} · ${esc(x.author)}</b><small style="display:block">${esc(x.date||'원문 날짜 미확인')} ${esc(x.time)} · ${esc(x.source)}</small>${openMessage?`<button type="button" class="alt" data-kakao-open="${esc(x.id)}" title="고객·매물 연결" style="display:block;clear:both;width:100%;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px">${esc(x.text)}</button>`:`<div style="white-space:pre-wrap;margin-top:8px">${esc(x.text)}</div>`}${photoMemo(x)}</article>`).join('')||'<p>검색 결과가 없습니다.</p>';for(const button of host.querySelectorAll('[data-kakao-mark]'))button.onclick=async()=>{const x=rows.find(r=>r.id===button.dataset.kakaoMark);if(!x)return;const next={id:x.id,signature:signature(scope,x),room:x.room,date:x.date,time:x.time,author:x.author,preview:x.text.slice(0,80),query:$('[data-kakao-query]').value,roomFilter:$('[data-kakao-room-filter]').value,authorFilter:$('[data-kakao-author-filter]').value,at:new Date().toISOString()};try{if(cloud)await cloudMark(x.id,'bookmark',true);const existing=bookmarks.find(b=>sameMark(x,b));const all=existing?bookmarks:[next,...bookmarks];if(!cloud)localStorage.setItem(bookmarkKey,JSON.stringify(all));bookmarks=all;bookmark=existing||next;bookmarkLabel();draw(null,2);const card=[...host.querySelectorAll('[data-kakao-message-id]')].find(c=>c.dataset.kakaoMessageId===x.id);card?.scrollIntoView?.({block:'center'});}catch(error){status('북마크 저장 실패: '+error.message)}};$('[data-kakao-prev]').disabled=rangeStart===0;$('[data-kakao-next]').disabled=rangeEnd>=filtered.length;if(focusedId){const form=[...host.querySelectorAll('[data-kakao-photo-memo]')].find(x=>x.dataset.kakaoPhotoMemo===focusedId);if(form){form.elements.memo.focus({preventScroll:true});form.elements.memo.setSelectionRange(start,end);}}}
+function applyMarks(){
+ const shared=new Map(rows.filter(x=>x.cloudId).map(x=>[x.cloudId,x]));
+ for(const mark of lastMarks){const row=shared.get(mark.message_id);if(!row)continue;
+  if(mark.kind==='checked'){if(mark.enabled)checked.add(row.id);else checked.delete(row.id);}
+
+ }
+ if(cloud)bookmarks=lastBookmarks.filter(b=>b.enabled&&shared.has(b.message_id)).map(b=>{const row=shared.get(b.message_id);return {...row,preview:String(row.text||'').slice(0,80)}});
+ bookmarks.sort((a,b)=>(b.date+' '+timeKey(b.time)).localeCompare(a.date+' '+timeKey(a.time)));
+ bookmark=bookmarks.find(b=>b.id===bookmark?.id)||bookmarks[0]||null;bookmarkLabel();
+}
+async function refreshMarks(){
+ if(!cloud||marksFlight)return marksFlight;
+ const epoch=mutationEpoch;
+ marksFlight=(async()=>{
+  try{
+   const [marks,memos,personal]=await Promise.all([cloud.list('marks','message_id,kind'),cloud.list('memos','message_id'),cloud.list('bookmarks','message_id')]);
+   if(!active()||epoch!==mutationEpoch||pendingMemos.size)return;
+   const changed=JSON.stringify(lastBookmarks)!==JSON.stringify(personal)||JSON.stringify(lastMarks)!==JSON.stringify(marks)||JSON.stringify([...sharedMemos])!==JSON.stringify(memos.map(x=>[x.message_id,x.memo]));
+   lastMarks=marks;lastBookmarks=personal;sharedMemos=new Map(memos.map(x=>[x.message_id,x.memo]));applyMarks();
+   if(changed){
+    // Do not replace a photo note the user is typing. The next poll renders the latest shared state.
+    const editing=host.querySelector('[data-kakao-photo-memo] input:focus,[data-kakao-photo-memo] input[data-dirty="true"]');
+    if(!editing)draw(null,2);
+   }
+  }catch(error){cloudStatus('공용 변경 확인 실패 · 자동 재시도 · '+error.message);}
+ })();try{await marksFlight}finally{marksFlight=null}
+}
 async function refresh(){
- let local=await list(scope);if(!rows.length&&local.length){rows=local;draw();}
- const selectedBookmark=bookmark?.id;
- if(cloud)try{
-  const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');
-  bookmarks=Array.isArray(saved)?saved:saved?[saved]:[];
-  checked=new Set(JSON.parse(localStorage.getItem(checkedKey)||'[]'));
-  bookmark=bookmarks.find(b=>b.id===selectedBookmark)||bookmarks[0]||null;
-  bookmarkLabel();
-  const [marks,initialKeyed]=await Promise.all([cloud.list('marks','message_id,kind'),kakaoSharedRows(local)]);
-  let keyed=initialKeyed;
-  const localIds=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
-  function showMessages(messages){
-   const common=new Map(messages.map(({id,message})=>[id,{...message,id:localIds.get(id)||id,cloudId:id}]));
-   rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];
-   for(const mark of marks){
-    const row=common.get(mark.message_id);if(!row)continue;
-    if(mark.kind==='checked'){
-     if(mark.enabled)checked.add(row.id);else checked.delete(row.id);
-    }else{
-     bookmarks=bookmarks.filter(b=>b.id!==row.id);
-     if(mark.enabled)bookmarks.push({...row,preview:String(row.text||'').slice(0,80)});
-    }
+ if(cloud&&messagesLoaded&&cloud.changes){
+  const delta=await cloud.changes(messageCursor);if(!active())return;const known=new Map(rows.map(x=>[x.cloudId||x.id,x]));
+  for(const item of delta.rows){const previous=known.get(item.id);known.set(item.id,{...item.message,id:previous?.id||item.id,cloudId:item.id});}
+  rows=[...known.values()];messageCursor=delta.cursor;applyMarks();
+  cloudStatus('공용 자동 동기화 · '+new Date().toLocaleTimeString('ko-KR')+' · 새 대화 '+delta.rows.length+'건');
+ }else{
+  const local=await list(scope);if(!rows.length&&local.length){rows=local;draw();}
+  if(cloud){
+   const keyed=await kakaoSharedRows(local),localIds=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
+   function showMessages(messages){
+    if(!active())return;const common=new Map(messages.map(({id,message})=>[id,{...message,id:localIds.get(id)||id,cloudId:id}]));
+    rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];applyMarks();draw(null,2);
    }
-   bookmark=bookmarks.find(b=>b.id===selectedBookmark)||bookmarks[0]||null;
-   bookmarkLabel();draw();
-  }
-  const messages=await cloud.list('messages','message->>date.desc,id',batch=>{
-   cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');
-   if(batch.length===500&&!rows.some(row=>row.cloudId))showMessages(batch);
-  });
-  local=await list(scope);keyed=await kakaoSharedRows(local);
-  const originals=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
-  const common=new Map(messages.map(({id,message})=>[id,{...message,id:originals.get(id)||id,cloudId:id}]));
-  rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];
-  for(const mark of marks){
-   const row=common.get(mark.message_id);if(!row)continue;
-   if(mark.kind==='checked'){
-    if(mark.enabled)checked.add(row.id);else checked.delete(row.id);
-   }else{
-    bookmarks=bookmarks.filter(b=>b.id!==row.id);
-    if(mark.enabled)bookmarks.push({...row,preview:String(row.text||'').slice(0,80)});
-   }
-  }
-  bookmarks.sort((a,b)=>(b.date+' '+timeKey(b.time)).localeCompare(a.date+' '+timeKey(a.time)));
-  bookmark=bookmarks.find(b=>b.id===selectedBookmark)||bookmarks[0]||null;bookmarkLabel();
-  cloudStatus('공용 '+messages.length+'건 · 이 PC에만 보관 '+(rows.length-messages.length)+'건');
- }catch(error){cloudStatus(error.message+' · 이 PC에 저장된 대화를 표시합니다.');}
+   const messages=await cloud.list('messages','message->>date.desc,id',batch=>{cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');if(batch.length===500)showMessages(batch);});
+   showMessages(messages);messagesLoaded=true;
+   // Revisions start at zero so uploads committed during the initial paginated read are replayed safely.
+   messageCursor='0';cloudStatus('공용 '+messages.length+'건 · 변경사항 자동 반영 중');
+  }else rows=local;
+ }
 const filter=$('[data-kakao-room-filter]'),selected=filter.value;filter.innerHTML='<option value="">전체 업무방</option>'+[...new Set(rows.map(x=>x.room))].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');filter.value=selected;const authorFilter=$('[data-kakao-author-filter]'),chosen=authorFilter.value;authorFilter.innerHTML='<option value="">전체 작성자</option>'+[...new Set(rows.map(x=>x.author).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');authorFilter.value=chosen;$('[data-kakao-room-names]').innerHTML=[...new Set(rows.map(x=>x.room))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('');draw()}
 function receiptText(result){return '보관 완료 · 신규 '+result.newCount+'건 / 중복 제외 '+result.duplicateCount+'건 / 전체 보관 '+rows.length+'건'}
 async function storePreview(){
  const button=$('[data-kakao-save]'),file=$('[data-kakao-file]');
  button.disabled=true;file.disabled=true;
  try{
-  const result=await put(scope,preview,cloud?rows:[]);
+  const result=await put(scope,preview,cloud?rows:[]);if(result.newCount)localDirty=true;
   rows=mergeKnownRows(scope,rows,await list(scope));
   if(result.newCount){
    $('[data-kakao-query]').value='';$('[data-kakao-room-filter]').value='';$('[data-kakao-author-filter]').value='';
@@ -297,7 +302,8 @@ async function storePreview(){
   if(cloud&&result.items.length){
    cloudStatus('신규 대화 '+result.items.length+'건 공용 저장 중…');
    try{
-    await cloud.write('messages',await kakaoSharedRows(result.items));
+    const keyed=await kakaoSharedRows(result.items);await cloud.write('messages',keyed);
+    const ids=new Map(result.items.map((x,i)=>[x.id,keyed[i].id]));for(const row of rows)if(ids.has(row.id))row.cloudId=ids.get(row.id);
     shared=true;
     if(startCloudSync)void startCloudSync(true);
     cloudStatus('신규 대화 '+result.items.length+'건 공용 저장 완료');
@@ -354,7 +360,7 @@ let startCloudSync;
 if(cloud){
  const publish=$('[data-cloud-publish]'),reload=$('[data-cloud-reload]');
  let inFlight=null,migrated=false;
- const current=()=>host.isConnected&&host.querySelector('[data-cloud-publish]')===publish;
+ const current=()=>active()&&host.querySelector('[data-cloud-publish]')===publish;
  async function sync(force=false){
   if(inFlight){await inFlight;if(!force)return;}
   if(!current())return false;
@@ -363,8 +369,8 @@ if(cloud){
   inFlight=(async()=>{
    try{
     await refresh();
-    await migrate();
-    migrated=true;
+    if(!migrated||localDirty)await migrate();
+    migrated=true;localDirty=false;
     if(current()){
      if(!force&&host.querySelector('[data-kakao-results]').contains(document.activeElement))return true;
      const receipt=$('[data-kakao-receipt]');
@@ -386,23 +392,31 @@ if(cloud){
    const local=await list(scope);
    if(!local.length)return;
    cloudStatus('대화 목록 표시 완료 · 이 PC의 저장 기록 확인 중');
-   const [keyed,messages]=await Promise.all([kakaoSharedRows(local),cloud.list('messages','id')]);
-   const known=new Set(messages.map(row=>row.id));
+   const keyed=await kakaoSharedRows(local);
+   const known=new Set(rows.map(row=>row.cloudId).filter(Boolean));
    await cloud.write('messages',keyed.filter(row=>!known.has(row.id)));
-   if(canMark&&!migrated){
+   const ids=new Map(local.map((row,i)=>[row.id,keyed[i].id]));for(const row of rows)if(ids.has(row.id))row.cloudId=ids.get(row.id);
+   const memos=keyed.flatMap((row,i)=>{if(!photoMessage(local[i].text))return [];const memo=localStorage.getItem(photoMemoKey(local[i].id));return memo?[{message_id:row.id,memo}]:[];});
+   await cloud.write('memos',memos);
+   if(!migrated){
     const oldChecks=new Set(JSON.parse(localStorage.getItem(checkedKey)||'[]'));
     const value=JSON.parse(localStorage.getItem(bookmarkKey)||'null'),oldBookmarks=Array.isArray(value)?value:value?[value]:[];
     const marks=keyed.flatMap((row,i)=>[
-     ...(oldChecks.has(local[i].id)?[{message_id:row.id,kind:'checked',enabled:true}]:[]),
-     ...(oldBookmarks.some(b=>sameMark(local[i],b))?[{message_id:row.id,kind:'bookmark',enabled:true}]:[])
+     ...(canMark&&oldChecks.has(local[i].id)?[{message_id:row.id,kind:'checked',enabled:true}]:[])
     ]);
     await cloud.write('marks',marks);
+    await cloud.write('bookmarks',keyed.filter((row,i)=>oldBookmarks.some(b=>sameMark(local[i],b))).map(row=>({message_id:row.id,enabled:true})));
+    await refreshMarks();
    }
  }
  reload.onclick=()=>sync(true);
  publish.onclick=()=>{migrated=false;return sync();};
  startCloudSync=sync;
- const online=()=>void sync(true);
+ const online=()=>{void refreshMarks();void sync(true)};
+ const focus=()=>{if(!document.hidden){void refreshMarks();void sync();}};
+ window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
+ const markTimer=setInterval(()=>{if(!current()){clearInterval(markTimer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);return}if(!document.hidden)void refreshMarks();},5000);
+ void refreshMarks();
  window.addEventListener('online',online);
  const timer=setInterval(()=>{
   if(!current()){clearInterval(timer);window.removeEventListener('online',online);return;}
