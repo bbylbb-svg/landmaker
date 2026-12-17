@@ -2052,26 +2052,26 @@ function lmPropertyBriefingRows(propertyId){
   const briefing=(Array.isArray(record.propertyBriefings)?record.propertyBriefings:[]).find(item=>String(item.propertyId)===key);
   const customer=(db.customers||[]).find(item=>String(item.id)===String(record.customerId||''));
   const contact=(customer?.contacts||[]).find(item=>String(item.id)===String(record.contactId||''));
-  return {recordId:String(record.id),customerId:customer?.id||'',customerName:customer?.name||record.customerName||'고객 정보 확인 필요',contactName:contact?.name||record.contactName||'',date:String(record.date||''),createdAt:String(record.createdAt||''),amount:briefing?.amount??'',reaction:briefing?.reaction??'',staff:record.staff||'',briefed:briefing?.briefed===true};
+  return {recordId:String(record.id),customerId:customer?.id||'',customerName:customer?.name||record.customerName||'고객 정보 확인 필요',contactName:contact?.name||record.contactName||'',date:String(record.date||''),createdAt:String(record.createdAt||''),amount:briefing?.amount??'',reaction:briefing?.reaction??'',staff:record.staff||'',briefed:briefing?.briefed===true,visited:briefing?.visited===true};
  }).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt)||b.recordId.localeCompare(a.recordId));
 }
 function lmPropertyBriefingBody(rows){
- return rows.map(row=>'<tr data-property-briefing-row="'+esc(row.recordId)+'"><td>'+esc(row.date||'날짜 미입력')+'<br><small style="color:'+(row.briefed?'#087f83':'#6a7278')+'">'+(row.briefed?'✓ 브리핑 완료':'연결 상담 · 완료 미체크')+'</small></td><td>'+(row.customerId?'<button type="button" class="alt" data-property-briefing-record="'+esc(row.recordId)+'">'+esc(row.customerName)+'</button>':esc(row.customerName))+(row.contactName?'<br><small>상담 상대: '+esc(row.contactName)+'</small>':'')+'</td><td style="white-space:pre-wrap">'+esc(row.amount||'미기록')+'</td><td style="white-space:pre-wrap">'+esc(row.reaction||'미기록')+'</td><td>'+esc(row.staff||'미지정')+'</td></tr>').join('')||'<tr><td colspan="5" class="muted">연결된 브리핑·상담 기록이 없습니다.</td></tr>';
+ return rows.map(row=>'<tr data-property-briefing-row="'+esc(row.recordId)+'"><td>'+esc(row.date||'날짜 미입력')+'<br><small style="color:'+(row.briefed?'#087f83':'#6a7278')+'">'+(row.briefed?'✓ 브리핑 완료':'브리핑 미체크')+(row.visited?' · ✓ 답사 완료':' · 답사 미체크')+'</small></td><td>'+(row.customerId?'<button type="button" class="alt" data-property-briefing-record="'+esc(row.recordId)+'">'+esc(row.customerName)+'</button>':esc(row.customerName))+(row.contactName?'<br><small>상담 상대: '+esc(row.contactName)+'</small>':'')+'</td><td style="white-space:pre-wrap">'+esc(row.amount||'미기록')+'</td><td style="white-space:pre-wrap">'+esc(row.reaction||'미기록')+'</td><td>'+esc(row.staff||'미지정')+'</td></tr>').join('')||'<tr><td colspan="5" class="muted">연결된 브리핑·상담 기록이 없습니다.</td></tr>';
 }
 function lmPropertyBriefingsMarkup(propertyId){
  const rows=lmPropertyBriefingRows(propertyId),staffs=[...new Set(rows.map(row=>row.staff).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
- return '<section data-property-briefings="'+esc(propertyId)+'" data-briefing-limit="50" style="margin-top:20px;padding:14px;border:1px solid #c8dddf;border-radius:8px;background:#fff"><h3>이 매물의 브리핑·상담 이력</h3><div class="row"><label>담당직원<select data-property-briefing-staff aria-label="브리핑 담당직원"><option value="">전체 직원</option>'+staffs.map(staff=>'<option value="'+esc(staff)+'">'+esc(staff)+'</option>').join('')+'</select></label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" data-property-briefing-completed style="width:auto"> 브리핑 완료만 보기</label></div><p class="muted" data-property-briefing-count>연결 기록 '+rows.length+'건 · 브리핑 완료 '+rows.filter(row=>row.briefed).length+'건 · 최신순</p><div class="tablewrap" style="overflow-x:auto"><table style="width:100%;min-width:650px"><thead><tr><th>브리핑·상담일</th><th>고객명 / 상담 상대</th><th>브리핑금액</th><th>고객 반응</th><th>담당직원</th></tr></thead><tbody data-property-briefing-body>'+lmPropertyBriefingBody(rows.slice(0,50))+'</tbody></table></div><button type="button" class="alt" data-property-briefing-more '+(rows.length<=50?'hidden':'')+'>이력 더 보기</button><p class="muted">고객 이름을 누르면 해당 상담기록으로 이동합니다. 브리핑 완료 체크가 없는 기록은 연결 상담으로 표시합니다.</p></section>';
+ return '<section data-property-briefings="'+esc(propertyId)+'" data-briefing-limit="50" style="margin-top:20px;padding:14px;border:1px solid #c8dddf;border-radius:8px;background:#fff"><h3>이 매물의 브리핑·답사·상담 이력</h3><div class="row"><label>담당직원<select data-property-briefing-staff aria-label="브리핑 담당직원"><option value="">전체 직원</option>'+staffs.map(staff=>'<option value="'+esc(staff)+'">'+esc(staff)+'</option>').join('')+'</select></label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" data-property-briefing-completed style="width:auto"> 브리핑 완료만 보기</label><label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" data-property-visited-completed style="width:auto"> 답사 완료만 보기</label></div><p class="muted" data-property-briefing-count>연결 기록 '+rows.length+'건 · 브리핑 완료 '+rows.filter(row=>row.briefed).length+'건 · 답사 완료 '+rows.filter(row=>row.visited).length+'건 · 최신순</p><div class="tablewrap" style="overflow-x:auto"><table style="width:100%;min-width:650px"><thead><tr><th>브리핑·상담일</th><th>고객명 / 상담 상대</th><th>브리핑금액</th><th>고객 반응</th><th>담당직원</th></tr></thead><tbody data-property-briefing-body>'+lmPropertyBriefingBody(rows.slice(0,50))+'</tbody></table></div><button type="button" class="alt" data-property-briefing-more '+(rows.length<=50?'hidden':'')+'>이력 더 보기</button><p class="muted">고객 이름을 누르면 해당 상담기록으로 이동합니다. 브리핑은 설명한 상담, 답사는 직접 방문한 기록입니다. 각각 독립적으로 체크합니다.</p></section>';
 }
 function lmRenderPropertyBriefings(section){
- const rows=lmPropertyBriefingRows(section.dataset.propertyBriefings),staff=section.querySelector('[data-property-briefing-staff]').value,completed=section.querySelector('[data-property-briefing-completed]').checked;
- const filtered=rows.filter(row=>(!staff||row.staff===staff)&&(!completed||row.briefed));
+ const rows=lmPropertyBriefingRows(section.dataset.propertyBriefings),staff=section.querySelector('[data-property-briefing-staff]').value,completed=section.querySelector('[data-property-briefing-completed]').checked,visited=section.querySelector('[data-property-visited-completed]').checked;
+ const filtered=rows.filter(row=>(!staff||row.staff===staff)&&(!completed||row.briefed)&&(!visited||row.visited));
  const limit=Number(section.dataset.briefingLimit)||50;
  section.querySelector('[data-property-briefing-body]').innerHTML=lmPropertyBriefingBody(filtered.slice(0,limit));
- section.querySelector('[data-property-briefing-count]').textContent='조건 일치 '+filtered.length+'건 / 연결 기록 '+rows.length+'건 · 브리핑 완료 '+rows.filter(row=>row.briefed).length+'건 · 최신순';
+ section.querySelector('[data-property-briefing-count]').textContent='조건 일치 '+filtered.length+'건 / 연결 기록 '+rows.length+'건 · 브리핑 완료 '+rows.filter(row=>row.briefed).length+'건 · 답사 완료 '+rows.filter(row=>row.visited).length+'건 · 최신순';
  section.querySelector('[data-property-briefing-more]').hidden=filtered.length<=limit;
 }
 document.addEventListener('change',event=>{
- const control=event.target.closest?.('[data-property-briefing-staff],[data-property-briefing-completed]');
+ const control=event.target.closest?.('[data-property-briefing-staff],[data-property-briefing-completed],[data-property-visited-completed]');
  if(!control)return;
  const section=control.closest('[data-property-briefings]');section.dataset.briefingLimit='50';lmRenderPropertyBriefings(section);
 });
@@ -2101,7 +2101,7 @@ function lmBindConsultPropertyPicker(form,record={}){
  const status=picker.querySelector('[data-consult-status]'),list=picker.querySelector('[data-consult-selected]');
  const ids=new Set(lmConsultPropertyIds(record));
  const details=new Map((Array.isArray(record.propertyBriefings)?record.propertyBriefings:[]).map(item=>[String(item.propertyId),{...item}]));
- const entry=id=>{if(!details.has(id))details.set(id,{propertyId:id,briefed:false,amount:'',reaction:''});return details.get(id);};
+ const entry=id=>{if(!details.has(id))details.set(id,{propertyId:id,briefed:false,visited:false,amount:'',reaction:''});return details.get(id);};
  function renderSelected(){
   list.replaceChildren();
   for(const id of ids){
@@ -2111,10 +2111,11 @@ function lmBindConsultPropertyPicker(form,record={}){
    remove.onclick=()=>{ids.delete(id);renderSelected();search();query.focus();};
    const item=entry(id);
    row.style.cssText='padding:8px;margin:6px 0;border:1px solid #d9e6e9;border-radius:8px;list-style:none';
-   row.innerHTML='<div class="row"><label><input type="checkbox" data-brief-done> 브리핑 완료</label><strong>'+esc(label)+'</strong></div><div class="row"><label>브리핑금액<input data-brief-amount placeholder="예: 매매 11억 / 보증금 5000·월 500"></label><label>고객 반응<input data-brief-reaction placeholder="예: 관심 있음, 현장 방문 희망"></label></div>';
-   const done=row.querySelector('[data-brief-done]'),amount=row.querySelector('[data-brief-amount]'),reaction=row.querySelector('[data-brief-reaction]');
-   done.checked=!!item.briefed;amount.value=item.amount||'';reaction.value=item.reaction||'';
+   row.innerHTML='<div class="row"><label><input type="checkbox" data-brief-done> 브리핑 완료</label><label><input type="checkbox" data-visit-done> 답사 완료</label><strong>'+esc(label)+'</strong></div><div class="row"><label>브리핑금액<input data-brief-amount placeholder="예: 매매 11억 / 보증금 5000·월 500"></label><label>고객 반응<input data-brief-reaction placeholder="예: 관심 있음, 현장 방문 희망"></label></div>';
+   const done=row.querySelector('[data-brief-done]'),visited=row.querySelector('[data-visit-done]'),amount=row.querySelector('[data-brief-amount]'),reaction=row.querySelector('[data-brief-reaction]');
+   done.checked=!!item.briefed;visited.checked=item.visited===true;amount.value=item.amount||'';reaction.value=item.reaction||'';
    done.onchange=()=>{item.briefed=done.checked;};
+   visited.onchange=()=>{item.visited=visited.checked;};
    amount.oninput=()=>{item.amount=amount.value;};
    reaction.oninput=()=>{item.reaction=reaction.value;};
    row.firstElementChild.append(remove);list.append(row);
@@ -2141,7 +2142,7 @@ function lmBindConsultPropertyPicker(form,record={}){
  query.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();if(!results.hidden)select.focus();}};
  select.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();add.click();}};
  renderSelected();search();
- return ()=>({propertyIds:[...ids],propertyId:[...ids][0]||'',propertyBriefings:[...ids].map(id=>{const item=entry(id);return {...item,amount:item.amount.trim(),reaction:item.reaction.trim()};})});
+ return ()=>({propertyIds:[...ids],propertyId:[...ids][0]||'',propertyBriefings:[...ids].map(id=>{const item=entry(id);return {...item,amount:String(item.amount??'').trim(),reaction:String(item.reaction??'').trim()};})});
 }
 function openCustomer(k){
  const c=get('customers',k);if(!c)return;
@@ -2165,7 +2166,7 @@ function openCustomer(k){
  <div id="contactEditor"></div>
  <div class="consult-filter-head"><h3>상담·브리핑 이력</h3><div class="consult-filter-controls"><label for="consultStaffFilter">상담 담당직원별 보기</label><select id="consultStaffFilter"><option value="">전체 직원</option>${STAFF.map(st=>`<option value="${esc(st)}">${esc(st)}</option>`).join('')}</select><label for="consultDateSort">날짜 정렬</label><select id="consultDateSort" aria-label="상담 날짜 정렬"><option value="newest">최신순 (기본)</option><option value="oldest">오래된순 (역순)</option></select><span id="consultFilterCount" class="muted">전체 ${r.length}건</span></div></div>
  <div id="consultRecordList">
- ${r.map(x=>`<div class="consult-record" data-record-id="${esc(x.id)}"><b>${esc(x.date)}</b> · ${esc(x.staff)} · 상담 상대: <b>${esc(contactLabel(x))}</b><p style="white-space:pre-wrap">${esc(x.content)}</p>${lmConsultPropertyIds(x).map(id=>{const item=(x.propertyBriefings||[]).find(b=>String(b.propertyId)===id);return `<p><small>상담 매물: ${esc(lmConsultPropertyLabel(get('properties',id))||'매물 정보 없음')}</small> ${get('properties',id)?`<button type="button" class="alt" data-related-property="${esc(id)}">매물 열기</button>`:''}${item?`<br><small>${item.briefed?'✓ 브리핑 완료':'브리핑 미체크'}${item.amount?' · 브리핑금액 '+esc(item.amount):''}${item.reaction?' · 고객 반응 '+esc(item.reaction):''}</small>`:''}</p>`;}).join('')}<div class="consult-actions"><button type="button" class="alt" data-consult-edit="${esc(x.id)}">수정 · 크게 보기</button><button type="button" class="danger" data-consult-delete="${esc(x.id)}">삭제</button></div><div class="consult-edit-slot"></div></div>`).join('')||'<p class="muted">기록 없음</p>'}</div>
+ ${r.map(x=>`<div class="consult-record" data-record-id="${esc(x.id)}"><b>${esc(x.date)}</b> · ${esc(x.staff)} · 상담 상대: <b>${esc(contactLabel(x))}</b><p style="white-space:pre-wrap">${esc(x.content)}</p>${lmConsultPropertyIds(x).map(id=>{const item=(x.propertyBriefings||[]).find(b=>String(b.propertyId)===id);return `<p><small>상담 매물: ${esc(lmConsultPropertyLabel(get('properties',id))||'매물 정보 없음')}</small> ${get('properties',id)?`<button type="button" class="alt" data-related-property="${esc(id)}">매물 열기</button>`:''}${item?`<br><small>${item.briefed?'✓ 브리핑 완료':'브리핑 미체크'} · ${item.visited===true?'✓ 답사 완료':'답사 미체크'}${item.amount?' · 브리핑금액 '+esc(item.amount):''}${item.reaction?' · 고객 반응 '+esc(item.reaction):''}</small>`:''}</p>`;}).join('')}<div class="consult-actions"><button type="button" class="alt" data-consult-edit="${esc(x.id)}">수정 · 크게 보기</button><button type="button" class="danger" data-consult-delete="${esc(x.id)}">삭제</button></div><div class="consult-edit-slot"></div></div>`).join('')||'<p class="muted">기록 없음</p>'}</div>
  <p id="consultFilterEmpty" class="muted" style="display:none">선택한 직원의 상담기록이 없습니다.</p>
  <h3>고객에 등록된 매물 · 소유 매물</h3>${related.map(p=>`<p>${esc(p.title)} <button type="button" class="alt" data-related-property="${esc(p.id)}">매물 열기</button></p>`).join('')||'<p class="muted">없음</p>'}
  <div class="row"><button id="editCustomer">고객정보 수정</button><button type="button" class="danger" id="deleteCustomerProtected">고객 삭제 (비밀번호 확인)</button></div><hr><h3>상담·브리핑 추가</h3>
