@@ -8,12 +8,13 @@ async function device(user,server){
  const timers=[];w.setInterval=(fn,ms)=>{timers.push({fn,ms});return timers.length};w.clearInterval=()=>{};
  const calls={full:0,changes:0};
  const cloud={async list(table,order,onPage){
-  if(table==='messages'){calls.full++;const data=[...server.messages.values()];onPage?.(data);return data;}
+  if(table==='messages'){calls.full++;const data=[...server.messages.values()];if(server.deferFull)await server.deferFull;onPage?.(data);return data;}
   if(table==='marks')return [...server.marks.values()];
   if(table==='memos')return [...server.memos.values()];
   if(table==='bookmarks')return [...(server.bookmarks.get(user)||new Map()).values()];
   throw Error('unknown table');
  },async changes(after){calls.changes++;const rows=[...server.messages.values()].filter(x=>x.revision>Number(after));return {rows,cursor:String(Math.max(Number(after),...rows.map(x=>x.revision)))};},async write(table,rows,merge){
+  if(table==='messages'&&server.failMessages)throw Error('offline');
   for(const row of rows){if(table==='marks'){assert.equal(user,'이보배');server.marks.set(row.message_id+row.kind,{...row});}
    else if(table==='bookmarks'){if(!server.bookmarks.has(user))server.bookmarks.set(user,new Map());const map=server.bookmarks.get(user);if(merge||!map.has(row.message_id))map.set(row.message_id,{...row});}
    else if(table==='memos'){if(server.failMemo)throw Error('offline');if(merge||!server.memos.has(row.message_id))server.memos.set(row.message_id,{...row});}
@@ -52,3 +53,18 @@ test('separate PCs share checks and photos while each account sees only its own 
  }finally{a.close();b.close();c.close();}
 });
 test('deployed inline archive is identical to the tested module',()=>{const html=fs.readFileSync('index.html','utf8');assert.equal(html.split('<script id="lm-kakao-archive">')[1].split('</script>')[0],code);});
+
+test('upload on one PC reaches another even while its full history is stalled',async()=>{
+ const s=server(),a=await device('이보배',s);let release;s.deferFull=new Promise(r=>release=r);const b=await device('윤혜성',s);
+ try{const text='업무방 님과 카카오톡 대화\n--------------- 2026년 12월 17일 목요일 ---------------\n[이보배] [오전 10:00] 다른 PC에서도 보여야 하는 새 대화';await a.host.querySelector('[data-kakao-file]').onchange({target:{files:[{name:'KakaoTalk.txt',text:async()=>text}]}});await flush();await b.tick(20000);assert.match(b.host.querySelector('[data-kakao-results]').textContent,/다른 PC에서도 보여야/);assert.match(a.host.querySelector('[data-kakao-receipt]').textContent,/공용 저장 완료/);release();delete s.deferFull;await flush();assert.match(b.host.querySelector('[data-kakao-results]').textContent,/다른 PC에서도 보여야/);
+ // Reopening uses the complete cache and delta, not another full-history scan.
+ const before=a.calls.full;await a.w.LMKakaoArchive.view(a.host,'이보배',null,{
+ async list(table){assert.notEqual(table,'messages');return []},async changes(){return {rows:[],cursor:String(s.revision)}},async write(){}
+ });await flush();assert.equal(a.calls.full,before);assert.match(a.host.querySelector('[data-kakao-results]').textContent,/다른 PC에서도 보여야/);
+ }finally{release();delete s.deferFull;await flush();a.close();b.close()}
+});
+
+test('failed upload retries without waiting for full history',async()=>{
+ const s=server();let release;s.deferFull=new Promise(r=>release=r);s.failMessages=true;const a=await device('이보배',s);
+ try{const text='업무방 님과 카카오톡 대화\n--------------- 2026년 12월 17일 목요일 ---------------\n[이보배] [오전 10:01] 연결 복구 후 공유할 대화';await a.host.querySelector('[data-kakao-file]').onchange({target:{files:[{name:'KakaoTalk.txt',text:async()=>text}]}});assert.match(a.host.querySelector('[data-kakao-receipt]').textContent,/공용 저장 대기/);assert.equal(s.messages.size,2);s.failMessages=false;await a.tick(20000);assert.equal(s.messages.size,3);assert([...s.messages.values()].some(x=>x.message.text==='연결 복구 후 공유할 대화'));}finally{release();delete s.deferFull;await flush();a.close()}
+});

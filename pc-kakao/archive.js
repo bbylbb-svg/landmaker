@@ -19,7 +19,8 @@ async function readUploadFile(file){
  }
 }
 function timeKey(v){const m=String(v||'').match(/(오전|오후)?\s*(\d{1,2}):(\d{2})/);if(!m)return '';let h=Number(m[2]);if(m[1]){h%=12;if(m[1]==='오후')h+=12}return String(h).padStart(2,'0')+':'+m[3]}
-async function openStore(){return new Promise((resolve,reject)=>{const r=indexedDB.open('landmaker-kakao-only-v1',2);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('messages'))r.result.createObjectStore('messages',{keyPath:'id'});if(!r.result.objectStoreNames.contains('roomAliases'))r.result.createObjectStore('roomAliases',{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function openStore(){return new Promise((resolve,reject)=>{const r=indexedDB.open('landmaker-kakao-only-v1',3);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('sharedState'))r.result.createObjectStore('sharedState',{keyPath:'id'});if(!r.result.objectStoreNames.contains('messages'))r.result.createObjectStore('messages',{keyPath:'id'});if(!r.result.objectStoreNames.contains('roomAliases'))r.result.createObjectStore('roomAliases',{keyPath:'id'})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function sharedCache(scope,value){const db=await openStore();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('sharedState',value?'readwrite':'readonly'),store=tx.objectStore('sharedState'),req=value?store.put({id:scope,...value}):store.get(scope);tx.oncomplete=()=>resolve(value||req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
 async function list(scope){const db=await openStore();return new Promise((resolve,reject)=>{const tx=db.transaction(['messages','roomAliases'],'readonly'),messages=tx.objectStore('messages').getAll(),aliases=tx.objectStore('roomAliases').getAll();tx.oncomplete=()=>{db.close();const map=new Map(aliases.result.filter(x=>x.scope===scope).map(x=>[x.from,x.to])),groups=new Map();for(const original of messages.result.filter(x=>x.scope===scope)){let room=original.room;const visited=new Set();while(map.has(room)&&!visited.has(room)){visited.add(room);room=map.get(room)}const row={...original,room,originalRoom:original.originalRoom||original.room},sig=signature(scope,row);if(!groups.has(sig))groups.set(sig,new Map());const sources=groups.get(sig);if(!sources.has(row.originalRoom))sources.set(row.originalRoom,[]);sources.get(row.originalRoom).push(row)}const out=[];for(const sources of groups.values()){const positions=new Map();for(const source of sources.values()){let sequential=0;for(const row of source){const n=Number.isInteger(row.occurrence)?row.occurrence:sequential++;if(!positions.has(n))positions.set(n,row)}}out.push(...[...positions.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]))}resolve(out)};tx.onerror=()=>{db.close();reject(tx.error)}})}
 async function linkRoom(scope,from,to){if(!from||!to||from===to)return;const db=await openStore();await new Promise((resolve,reject)=>{const tx=db.transaction('roomAliases','readwrite');tx.objectStore('roomAliases').put({id:JSON.stringify([scope,from]),scope,from,to});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close()}
 function legacyMatches(existing,incoming){if(!incoming.length||existing.some(x=>x.room===incoming[0].room))return [];const wanted=new Set(incoming.map(x=>signature('',{...x,room:''}))),groups=new Map();for(const row of existing){if(!/^KakaoTalk[_-]\d{8}/i.test(row.room))continue;if(!groups.has(row.room))groups.set(row.room,[]);groups.get(row.room).push(row)}return [...groups.entries()].filter(([room,rows])=>{const matches=rows.filter(row=>wanted.has(signature('',{...row,room:''})));return new Set(matches.map(row=>signature('',{...row,room:''}))).size>=3&&matches.some(x=>x.text.length>=20)}).map(([room])=>room)}
@@ -170,8 +171,8 @@ async function view(host,scope='직원',openMessage,cloud=null){const viewToken=
 const bookmarkKey='landmaker-kakao-progress-'+scope;let bookmarks=[],bookmark=null;try{const saved=JSON.parse(localStorage.getItem(bookmarkKey)||'null');bookmarks=Array.isArray(saved)?saved:saved?[saved]:[];bookmark=bookmarks[0]||null}catch{}
 const canMark=!cloud||String(scope).trim()==='이보배';
 if(cloud){bookmarks=[];bookmark=null;}
-let lastMarks=[],lastBookmarks=[],sharedMemos=new Map(),mutationEpoch=0,marksFlight=null,messagesLoaded=false,messageCursor='0';
-const pendingMemos=new Set(),memoDrafts=new Map();let localDirty=true;
+let lastMarks=[],lastBookmarks=[],sharedMemos=new Map(),mutationEpoch=0,marksFlight=null,messagesLoaded=false,messageCursor='0',deltaFlight=null;
+const pendingMemos=new Set(),memoDrafts=new Map();let localDirty=true,publishFlight=null;const pendingIds=new Set();
 const cloudStatus=message=>{const el=$('[data-cloud-status]');if(el)el.textContent=message;};
 async function cloudMark(id,kind,enabled){
  if(kind==='checked'&&!canMark)throw Error('이보배 계정에서만 입력확인을 수정할 수 있습니다.');
@@ -264,24 +265,33 @@ async function refreshMarks(){
   }catch(error){cloudStatus('공용 변경 확인 실패 · 자동 재시도 · '+error.message);}
  })();try{await marksFlight}finally{marksFlight=null}
 }
+async function publishPending(){
+ if(!cloud||!pendingIds.size)return;
+ if(publishFlight)return publishFlight;
+ publishFlight=(async()=>{const local=(await list(scope)).filter(x=>pendingIds.has(x.id)),keyed=await kakaoSharedRows(local);await cloud.write('messages',keyed);const ids=new Map(local.map((x,i)=>[x.id,keyed[i].id]));for(const row of rows)if(ids.has(row.id))row.cloudId=ids.get(row.id);for(const row of local)pendingIds.delete(row.id);await sharedCache(scope+'/outbox',{ids:[...pendingIds]});cloudStatus('공용 저장 완료 · 다른 PC에서 자동으로 확인합니다.');const receipt=$('[data-kakao-receipt]');if(!pendingIds.size&&receipt?.textContent.includes('공용 저장 대기'))receipt.textContent='공용 저장 완료 · 다른 PC에서 자동으로 확인합니다.';})();
+ try{await publishFlight}finally{publishFlight=null}
+ if(pendingIds.size)return publishPending();
+}
+async function refreshDelta(){
+ if(!cloud?.changes)return;
+ if(deltaFlight)return deltaFlight;
+ deltaFlight=(async()=>{const delta=await cloud.changes(messageCursor);if(!active())return;const known=new Map(rows.map(x=>[x.cloudId||x.id,x]));for(const item of delta.rows){const previous=known.get(item.id);known.set(item.id,{...item.message,id:previous?.id||item.id,cloudId:item.id});}rows=[...known.values()];messageCursor=delta.cursor;applyMarks();if(delta.rows.length)draw(null,2);cloudStatus('공용 자동 동기화 · '+new Date().toLocaleTimeString('ko-KR')+' · 새 대화 '+delta.rows.length+'건');if(messagesLoaded&&delta.rows.length)await cacheMessages();})();
+ try{return await deltaFlight}finally{deltaFlight=null}
+}
+async function cacheMessages(){try{await sharedCache(scope,{cursor:messageCursor,rows:rows.filter(x=>x.cloudId).map(({id,cloudId,room,date,time,author,text,source,occurrence})=>({id,cloudId,room,date,time,author,text,source,occurrence}))})}catch{cloudStatus('공용 연결 유지 · 이 PC의 빠른 로딩 사본 저장 실패')}}
 async function refresh(){
- if(cloud&&messagesLoaded&&cloud.changes){
-  const delta=await cloud.changes(messageCursor);if(!active())return;const known=new Map(rows.map(x=>[x.cloudId||x.id,x]));
-  for(const item of delta.rows){const previous=known.get(item.id);known.set(item.id,{...item.message,id:previous?.id||item.id,cloudId:item.id});}
-  rows=[...known.values()];messageCursor=delta.cursor;applyMarks();
-  cloudStatus('공용 자동 동기화 · '+new Date().toLocaleTimeString('ko-KR')+' · 새 대화 '+delta.rows.length+'건');
- }else{
+ if(cloud&&messagesLoaded&&cloud.changes){await refreshDelta();}else{
   const local=await list(scope);if(!rows.length&&local.length){rows=local;draw();}
   if(cloud){
    const keyed=await kakaoSharedRows(local),localIds=new Map(keyed.map((x,i)=>[x.id,local[i].id]));
    function showMessages(messages){
     if(!active())return;const common=new Map(messages.map(({id,message})=>[id,{...message,id:localIds.get(id)||id,cloudId:id}]));
-    rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];applyMarks();draw(null,2);
+    for(const row of rows)if(row.cloudId&&!common.has(row.cloudId))common.set(row.cloudId,row);rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];applyMarks();draw(null,2);
    }
    const messages=await cloud.list('messages','message->>date.desc,id',batch=>{cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');if(batch.length===500)showMessages(batch);});
    showMessages(messages);messagesLoaded=true;
    // Revisions start at zero so uploads committed during the initial paginated read are replayed safely.
-   messageCursor='0';cloudStatus('공용 '+messages.length+'건 · 변경사항 자동 반영 중');
+   await refreshDelta();await cacheMessages();cloudStatus('공용 '+rows.length+'건 · 변경사항 자동 반영 중');
   }else rows=local;
  }
 const filter=$('[data-kakao-room-filter]'),selected=filter.value;filter.innerHTML='<option value="">전체 업무방</option>'+[...new Set(rows.map(x=>x.room))].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');filter.value=selected;const authorFilter=$('[data-kakao-author-filter]'),chosen=authorFilter.value;authorFilter.innerHTML='<option value="">전체 작성자</option>'+[...new Set(rows.map(x=>x.author).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')).map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');authorFilter.value=chosen;$('[data-kakao-room-names]').innerHTML=[...new Set(rows.map(x=>x.room))].sort().map(v=>`<option value="${esc(v)}"></option>`).join('');draw()}
@@ -302,8 +312,7 @@ async function storePreview(){
   if(cloud&&result.items.length){
    cloudStatus('신규 대화 '+result.items.length+'건 공용 저장 중…');
    try{
-    const keyed=await kakaoSharedRows(result.items);await cloud.write('messages',keyed);
-    const ids=new Map(result.items.map((x,i)=>[x.id,keyed[i].id]));for(const row of rows)if(ids.has(row.id))row.cloudId=ids.get(row.id);
+    for(const row of result.items)pendingIds.add(row.id);await sharedCache(scope+'/outbox',{ids:[...pendingIds]});await publishPending();
     shared=true;
     if(startCloudSync)void startCloudSync(true);
     cloudStatus('신규 대화 '+result.items.length+'건 공용 저장 완료');
@@ -412,8 +421,8 @@ if(cloud){
  reload.onclick=()=>sync(true);
  publish.onclick=()=>{migrated=false;return sync();};
  startCloudSync=sync;
- const online=()=>{void refreshMarks();void sync(true)};
- const focus=()=>{if(!document.hidden){void refreshMarks();void sync();}};
+ const online=()=>{void publishPending().catch(error=>cloudStatus('공용 저장 재시도 대기 · '+error.message));void refreshMarks();void refreshDelta().catch(error=>cloudStatus('새 대화 수신 실패 · 자동 재시도 · '+error.message));void sync(true)};
+ const focus=()=>{if(!document.hidden)online();};
  window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
  const markTimer=setInterval(()=>{if(!current()){clearInterval(markTimer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);return}if(!document.hidden)void refreshMarks();},5000);
  void refreshMarks();
@@ -421,14 +430,14 @@ if(cloud){
  const timer=setInterval(()=>{
   if(!current()){clearInterval(timer);window.removeEventListener('online',online);return;}
   if(document.hidden)return;
-  void sync();
+  online();
  },20000);
 }
 
 try{
  status('저장된 대화를 불러오는 중…');
  const savedRows=await list(scope);
- rows=savedRows;draw();
+ rows=savedRows;draw();if(cloud){try{const pending=await sharedCache(scope+'/outbox');for(const id of pending?.ids||[])pendingIds.add(id);void publishPending().catch(error=>cloudStatus('공용 저장 재시도 대기 · '+error.message));}catch{}try{const cached=await sharedCache(scope);if(cached?.rows&&Array.isArray(cached.rows)){rows=mergeKnownRows(scope,cached.rows,savedRows);messageCursor=String(cached.cursor||'0');messagesLoaded=true;draw();}}catch{}void refreshDelta().catch(error=>cloudStatus('새 대화 수신 실패 · 자동 재시도 · '+error.message));}
  if(cloud)cloudStatus('공용 대화 확인 중…');
  if(startCloudSync)void startCloudSync();else await refresh();const receipt=JSON.parse(localStorage.getItem('landmaker-kakao-receipt-'+scope)||'null');if(receipt)$('[data-kakao-receipt]').textContent=receipt.message}catch(e){status('카톡 보관함 열기 실패: '+e.message)}
 }
