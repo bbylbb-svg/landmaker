@@ -9,7 +9,7 @@ test('property save bar exposes MYBOX ledger and photo connections and prevents 
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const saved=render({id:'property-1',dong:'방산동',main:'779',sub:'69'},esc,()=>''),empty=render({},esc,()=>''),dom=new JSDOM('<form id="propertyForm">'+saved+'<input name="id" value="property-1"></form>',{url:'https://landmaker.test',runScripts:'outside-only'}),w=dom.window;
  try{
-  const buttons=w.document.querySelectorAll('[data-mybox-property]');assert.equal(buttons.length,2);assert.equal(buttons[0].textContent,'저장된 매물장 연결');assert.equal(buttons[1].textContent,'매물사진 연결');
+  const buttons=w.document.querySelectorAll('[data-mybox-property]');assert.equal(buttons.length,2);assert.equal(buttons[0].textContent,'MYBOX 물건장 보기');assert.equal(buttons[1].textContent,'MYBOX 물건사진 보기');
   for(const b of buttons){assert.equal(b.dataset.myboxProperty,'workspace:property-1');assert.equal(b.dataset.myboxKeyword,'방산동 779-69');assert.equal(b.disabled,false);}
   w.LMDocuments={DocumentClient:class{},mount(){}};w.LM_PHOTO_CONFIG={endpoint:'https://test.invalid/landmaker-photos'};w.IntersectionObserver=class{observe(){}unobserve(){}};
   w.eval(fs.readFileSync(__dirname+'/../ui/property-sheet.js','utf8'));w.eval(fs.readFileSync(__dirname+'/../document-ui/integration.js','utf8'));await new Promise(r=>setTimeout(r,100));

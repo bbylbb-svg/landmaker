@@ -13,6 +13,7 @@ window.lmPhotoAttachAds=function(propertyId){
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-lm-photo-property]');if(!b)return;e.preventDefault();e.stopPropagation();window.lmPhotoLaunch(b.dataset.lmPhotoProperty);},true);
 function bindForm(){
+ if(config.myboxOnly)return;
  for(const [box,cleanup] of formGalleries){if(!box.isConnected){cleanup();formGalleries.delete(box);}}
  const f=document.querySelector('#propertyForm');if(!f)return;
  const anchor=f.querySelector('#lmAccessImport')||f.querySelector('.lm-property-savebar');

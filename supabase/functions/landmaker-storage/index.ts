@@ -1,5 +1,6 @@
 import {MyboxStorage,supabaseDirectory} from '../../../storage-service/mybox-storage.mjs';
 import {NcloudStorage} from '../../../photo-service/ncloud-storage.mjs';
+import {cleanLegacyObject} from '../../../storage-service/legacy-cleanup.mjs';
 import {sha256} from '../../../photo-service/image.mjs';
 const base=Deno.env.get('SUPABASE_URL'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 async function db(path,body?,method=body?'POST':'GET'){const r=await fetch(base+'/rest/v1/'+path,{method,headers:{apikey:service,Authorization:'Bearer '+service,'Content-Type':'application/json',Prefer:'return=representation'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('db_'+r.status);return r.status===204?null:r.json();}
@@ -21,12 +22,33 @@ Deno.serve(async req=>{
    if(!r.ok)return reply({error:'auth'},401);const u=await r.json();
    if(!new Set(['1314d753-e564-49e2-8fcc-725e3756fe2f','720d2c80-1ef1-4d7f-a015-e8862c85ad0c','87721c1c-258a-4013-a966-73d87e679ef8','9794449c-0b4f-40ce-a698-ecbb90a8626a']).has(u.id))return reply({error:'forbidden'},403);
   }
-  if(!['probe','migrate','backup'].includes(body.action))return reply({error:'action'},400);
+  if(!['probe','migrate','backup','purgeLegacy'].includes(body.action))return reply({error:'action'},400);
   let legacy=null;try{legacy=new NcloudStorage({accessKey:Deno.env.get('NCLOUD_PHOTO_ACCESS_KEY'),secretKey:Deno.env.get('NCLOUD_PHOTO_SECRET_KEY'),bucket:Deno.env.get('NCLOUD_PHOTO_BUCKET')});}catch{}
   const storage=new MyboxStorage({token:Deno.env.get('MYBOX_ACCESS_TOKEN'),legacy,directoryStore:supabaseDirectory(Deno.env.get('SUPABASE_URL'),Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))});
+  if(body.action==='probe'&&body.checkViewer===true){
+   const file=(await db('lm_document_files?select=id,property_id,object_key&state=eq.ready&deleted_at=is.null&order=id&limit=1'))[0];if(!file)throw Error('source_missing');
+   const allowed=await db('rpc/lm_document_dispatch',{p_user:'720d2c80-1ef1-4d7f-a015-e8862c85ad0c',p_action:'checkDownload',p_args:{propertyId:file.property_id,fileId:file.id}});
+   if(allowed.object_key!==file.object_key)throw Error('managed_scope');
+   const result=await storage.webOpen(file.object_key),url=new URL(result.url);
+   return reply({ok:true,viewerVerified:url.origin==='https://mybox.naver.com'&&url.searchParams.get('fileResourceKey')===result.resourceId,webEditable:result.webEditable});
+  }
   if(body.action==='probe'){
    const text=JSON.stringify({format:'landmaker-storage-check',createdAt:new Date().toISOString()}),bytes=new TextEncoder().encode(text),key='backups/check-'+crypto.randomUUID()+'.json';
    await storage.put(key,bytes);return reply({ok:true,verified:true,bytes:bytes.length});
+  }
+  if(body.action==='purgeLegacy'){
+   const state=(await db('lm_storage_control?id=eq.1'))[0]?.state||{};
+   if(!state.complete||!legacy)throw Error('cleanup_not_ready');
+   const approved=new Set(state.migrated||[]),done=new Set(state.cleanup?.keys||[]);
+   const photos=await db('lm_photo_assets?select=object_key,thumb_key,hash,thumb_hash,bytes,thumb_bytes&order=id'),docs=await db('lm_document_files?select=object_key,hash,bytes&order=id');
+   const objects=[...photos.flatMap(p=>[{key:p.object_key,hash:p.hash,bytes:p.bytes},{key:p.thumb_key,hash:p.thumb_hash,bytes:p.thumb_bytes}]),...docs.map(d=>({key:d.object_key,hash:d.hash,bytes:d.bytes}))].filter(o=>approved.has(o.key));
+   const started=Date.now();let count=0;
+   for(const object of objects){if(done.has(object.key))continue;if(count>=6||Date.now()-started>35000)break;
+    await cleanLegacyObject({object,approvedKeys:approved,mybox:storage,legacy});done.add(object.key);count++;
+    const current=(await db('lm_storage_control?id=eq.1'))[0]?.state||{};
+    await db('lm_storage_control?id=eq.1',{state:{...current,cleanup:{keys:[...done],total:objects.length,complete:done.size===objects.length,updatedAt:new Date().toISOString()}}},'PATCH');
+   }
+   return reply({ok:true,removed:done.size,total:objects.length,complete:done.size===objects.length});
   }
   if(body.action==='migrate'){
    const photos=await db('lm_photo_assets?select=object_key,thumb_key,hash,thumb_hash,bytes,thumb_bytes&order=id'),docs=await db('lm_document_files?select=object_key,hash,bytes&order=id');
@@ -52,5 +74,5 @@ Deno.serve(async req=>{
   const current=(await db('lm_storage_control?id=eq.1'))[0]?.state||{};
   await db('lm_storage_control?id=eq.1',{state:{...current,backup}},'PATCH');
   return reply({ok:true,...backup});
- }catch(e){const code=/^(db_\d+|mybox_\d+_[a-z_]+|mybox_upload_\d+|mybox_read_\d+|managed_[a-z_]+|source_[a-z_]+|mybox_verify_[a-z_]+|missing_mybox_token|storage_host)$/.test(e.message)?e.message:'storage_failed';return reply({error:code},502);}
+ }catch(e){const code=/^(cleanup_[a-z_0-9]+|db_\d+|mybox_\d+_[a-z_]+|mybox_upload_\d+|mybox_read_\d+|managed_[a-z_]+|source_[a-z_]+|mybox_verify_[a-z_]+|missing_mybox_token|storage_host)$/.test(e.message)?e.message:'storage_failed';return reply({error:code},502);}
 });

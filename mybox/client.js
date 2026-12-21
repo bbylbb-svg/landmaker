@@ -5,18 +5,41 @@ async function api(path,body,method='GET',prefer='return=representation'){
  await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/rest/v1/'+path,{method,headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json',Prefer:prefer},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error('공동물건장 조회 오류 ('+r.status+')');if(r.status===204)return null;const t=await r.text();return t?JSON.parse(t):null;
 }
 async function call(body,blob=false){await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');const r=await fetch(SB_URL+'/functions/v1/landmaker-mybox',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});if(!r.ok){let d={};try{d=await r.json()}catch{}throw Error(d.error==='conflict'?'다른 직원이 수정했습니다. 닫고 다시 열어주세요.':({'file_changed_wait_for_sync':'파일명이 바뀌었거나 이동되었습니다. 자동 동기화 후 다시 열어 주세요.','file_not_found':'MYBOX에서 파일을 찾을 수 없습니다. 삭제 또는 이동 여부를 확인하세요.','web_edit_unsupported':'이 파일 형식은 MYBOX 엑셀 웹 편집 대상이 아닙니다.','request_failed':'원본 파일을 확인하지 못했습니다. MYBOX에서 삭제·이동되었는지 또는 서버 연결 상태를 확인하세요.'}[d.error]||d.error||'파일 열기 실패 ('+r.status+')'))}return blob?r.blob():r.json();}
+async function managedAPI(kind,action,args={}){
+ const config=window.LM_PHOTO_CONFIG;if(!config?.endpoint)return null;
+ await ensureFreshAuth();if(!authToken)throw Error('직원 로그인이 필요합니다.');
+ const endpoint=config.endpoint.replace(/\/landmaker-photos$/,'/landmaker-'+kind);
+ const r=await fetch(endpoint+'/api',{method:'POST',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify({action,...args}),cache:'no-store',referrerPolicy:'no-referrer'});
+ const result=await r.json();if(!r.ok)throw Error(result.error||'MYBOX 보관자료 조회 실패');return result;
+}
+async function managedFiles(propertyKey,photos){
+ const match=/^(workspace|access|new):(.+)$/.exec(propertyKey||'');if(!match||!window.LM_PHOTO_CONFIG?.endpoint)return [];
+ const propertyId=match[2],result=await managedAPI(photos?'photos':'documents','list',{propertyId,trash:false});
+ if(photos)return (result.photos||[]).filter(f=>!f.deleted_at).map((f,i)=>({resource_id:'managed-photo:'+f.asset_id,root:2,name:'MYBOX 보관사진 '+(i+1)+'.jpg',missing:false,managed:{kind:'photos',assetId:f.asset_id,propertyId}}));
+ return (result.files||[]).filter(f=>!f.deleted_at&&/^xlsx?$/i.test(f.extension)).map(f=>({resource_id:'managed-document:'+f.id,root:0,name:f.file_name,missing:false,managed:{kind:'documents',fileId:f.id,propertyId}}));
+}
+async function linkedFiles(propertyKey,photos){
+ const [linked,stored]=await Promise.all([pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc'),managedFiles(propertyKey,photos)]);
+ const seen=new Set();return [...linked.map(x=>x.lm_mybox_files).filter(f=>f&&(photos?f.root===2:f.root===0||f.root===1)),...stored].filter(f=>!seen.has(f.resource_id)&&seen.add(f.resource_id));
+}
+async function photoBlob(f){
+ if(!f.managed)return call({action:'download',resourceId:f.resource_id},true);
+ const ticket=await managedAPI('photos','ticket',{...f.managed,variant:'full',purpose:'view'}),url=new URL(ticket.url);
+ if(url.origin!==new URL(window.LM_PHOTO_CONFIG.endpoint).origin)throw Error('사진 서버 주소 오류');
+ await ensureFreshAuth();const r=await fetch(url.href,{headers:{Authorization:'Bearer '+authToken},cache:'no-store',referrerPolicy:'no-referrer'});if(!r.ok)throw Error('MYBOX 보관사진을 열지 못했습니다.');return r.blob();
+}
 async function pages(table,query='',onPage){let all=[];for(let offset=0;offset<100000;offset+=1000){const batch=await api(table+'?'+query+(query?'&':'')+'limit=1000&offset='+offset);all.push(...batch);onPage?.(all);if(batch.length<1000)return all}throw Error('전체 조회 한도 초과');}
 function dialog(title){const d=document.createElement('dialog');d.className='lm-mybox-dialog';d.innerHTML='<header><h2>'+esc(title)+'</h2><button type="button" data-close>닫기</button></header><div data-content></div>';document.body.append(d);d.querySelector('[data-close]').onclick=()=>d.close();d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();return d;}
 function statusError(d,e){const p=d.querySelector('[data-message]')||d.querySelector('[data-content]');p.textContent=e.message;}
-async function gallery(files,index){const d=dialog('물건사진'),host=d.querySelector('[data-content]');host.innerHTML='<p data-message></p><div class="mb-photo"><img alt="원본 물건사진"></div><div class="mb-actions"><button data-prev>이전</button><button data-next>다음</button><button data-zoom>원본 크기</button></div>';const imageCache=new Map();let cacheBytes=0;const cacheLimit=24*1024*1024;let url=null,seq=0;async function show(n){const ticket=++seq;index=(n+files.length)%files.length;host.querySelector('[data-message]').textContent=(index+1)+' / '+files.length+' · '+files[index].name;host.querySelector('img').removeAttribute('src');try{const key=files[index].resource_id;let b=imageCache.get(key);if(!b){b=await call({action:'download',resourceId:key},true);if(ticket!==seq||!d.isConnected)return;if(b.size<=cacheLimit){while(imageCache.size&&(cacheBytes+b.size>cacheLimit||imageCache.size>=8)){const old=imageCache.keys().next().value;cacheBytes-=imageCache.get(old).size;imageCache.delete(old)}imageCache.set(key,b);cacheBytes+=b.size}}if(ticket!==seq||!d.isConnected)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);host.querySelector('img').src=url}catch(e){if(ticket===seq)statusError(d,e)}}host.querySelector('[data-prev]').onclick=()=>show(index-1);host.querySelector('[data-next]').onclick=()=>show(index+1);host.querySelector('[data-zoom]').onclick=()=>host.querySelector('.mb-photo').classList.toggle('original');d.addEventListener('close',()=>{seq++;imageCache.clear();cacheBytes=0;if(url)URL.revokeObjectURL(url)});show(index);}
+async function gallery(files,index){const d=dialog('물건사진'),host=d.querySelector('[data-content]');host.innerHTML='<p data-message></p><div class="mb-photo"><img alt="원본 물건사진"></div><div class="mb-actions"><button data-prev>이전</button><button data-next>다음</button><button data-zoom>원본 크기</button></div>';const imageCache=new Map();let cacheBytes=0;const cacheLimit=24*1024*1024;let url=null,seq=0;async function show(n){const ticket=++seq;index=(n+files.length)%files.length;host.querySelector('[data-message]').textContent=(index+1)+' / '+files.length+' · '+files[index].name;host.querySelector('img').removeAttribute('src');try{const key=files[index].resource_id;let b=imageCache.get(key);if(!b){b=await photoBlob(files[index]);if(ticket!==seq||!d.isConnected)return;if(b.size<=cacheLimit){while(imageCache.size&&(cacheBytes+b.size>cacheLimit||imageCache.size>=8)){const old=imageCache.keys().next().value;cacheBytes-=imageCache.get(old).size;imageCache.delete(old)}imageCache.set(key,b);cacheBytes+=b.size}}if(ticket!==seq||!d.isConnected)return;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(b);host.querySelector('img').src=url}catch(e){if(ticket===seq)statusError(d,e)}}host.querySelector('[data-prev]').onclick=()=>show(index-1);host.querySelector('[data-next]').onclick=()=>show(index+1);host.querySelector('[data-zoom]').onclick=()=>host.querySelector('.mb-photo').classList.toggle('original');d.addEventListener('close',()=>{seq++;imageCache.clear();cacheBytes=0;if(url)URL.revokeObjectURL(url)});show(index);}
 function reserveWebTab(){try{const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;return tab;}catch{return null;}}
 function closeWebTab(tab){try{tab?.close()}catch{}}
 async function openWebWorkbook(f,reserved){
  const tab=reserved===undefined?reserveWebTab():reserved;
  try{
-  const result=await call({action:'webOpen',resourceId:f.resource_id});
+  const result=f.managed?await managedAPI('documents','webOpen',f.managed):await call({action:'webOpen',resourceId:f.resource_id});
   const url=new URL(result.url);
-  if(url.origin!=='https://mybox.naver.com'||url.pathname!=='/main/web/my/doc-viewer'||url.searchParams.get('fileResourceKey')!==f.resource_id||!url.searchParams.get('resourceKey'))throw Error('MYBOX 원본 연결 주소를 확인하지 못했습니다.');
+  if(url.origin!=='https://mybox.naver.com'||url.pathname!=='/main/web/my/doc-viewer'||url.searchParams.get('fileResourceKey')!==(f.managed?result.resourceId:f.resource_id)||!url.searchParams.get('resourceKey'))throw Error('MYBOX 원본 연결 주소를 확인하지 못했습니다.');
   if(result.webEditable&&tab&&!tab.closed){tab.location.replace(url.href);return;}
   closeWebTab(tab);
   const d=dialog(result.webEditable?'MYBOX 원본 열기':'MYBOX 웹 편집 제한'),host=d.querySelector('[data-content]'),message=document.createElement('p');
@@ -38,17 +61,7 @@ async function fileDetail(f,all,propertyKey){const d=dialog(f.name),h=d.querySel
  if(propertyKey){const button=document.createElement('button');button.type='button';button.textContent='현재 매물에 이 파일 연결';button.dataset.connect=propertyKey;h.querySelector('[data-links]').before(button);}
  try{await load()}catch(e){statusError(d,e)}
 }
-window.lmOpenMyboxPhotos=async function(propertyKey){
- const d=dialog('매물 사진보기 · MYBOX'),host=d.querySelector('[data-content]');host.textContent='연결된 사진을 불러오는 중…';
- try{
-  if(typeof propertyKey!=='string'||!propertyKey)throw Error('매물 정보를 확인할 수 없습니다.');
-  const linked=await pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc');
-  if(!d.isConnected)return;
-  const seen=new Set(),photos=linked.map(x=>x.lm_mybox_files).filter(f=>f&&!f.missing&&f.root===2&&/\.(jpe?g|png|webp|gif)$/i.test(f.name)&&!seen.has(f.resource_id)&&seen.add(f.resource_id)).sort((a,b)=>a.name.localeCompare(b.name,'ko',{numeric:true}));
-  if(!photos.length){host.innerHTML='<p>이 매물에 연결된 MYBOX 사진이 없습니다.</p><p>아직 연결을 확인하지 않은 사진은 공동물건장에서 찾아 연결할 수 있습니다.</p><button type="button" data-manage>공동물건장 · 사진 연결</button>';host.querySelector('[data-manage]').onclick=()=>{d.close();void window.lmOpenMybox()};return;}
-  d.close();await gallery(photos,0);
- }catch(e){if(d.isConnected)host.textContent='사진 조회 실패: '+e.message;}
-};
+window.lmOpenMyboxPhotos=(propertyKey)=>window.lmOpenMyboxLinked(propertyKey,{mode:'photos'});
 window.lmOpenMybox=async function(propertyKey,options={}){
  const mode=['ledger','photos'].includes(options.mode)?options.mode:null;
  const rootAllowed=root=>mode==='ledger'?root===0||root===1:mode==='photos'?root===2:true;
@@ -76,10 +89,10 @@ setInterval(()=>{if(typeof authToken!=='undefined'&&!authToken)document.querySel
 window.lmOpenMyboxLinked=async function(propertyKey,options={}){
  const photos=options.mode==='photos',reserved=photos?null:reserveWebTab(),d=dialog(photos?'매물사진 보기':'매물장 열기'),host=d.querySelector('[data-content]');host.textContent='연결된 원본을 확인하는 중…';
  try{
-  const linked=await pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc');
+  const files=await linkedFiles(propertyKey,photos);
   if(!d.isConnected){closeWebTab(reserved);return;}
-  const seen=new Set(),files=linked.map(x=>x.lm_mybox_files).filter(f=>f&&(photos?f.root===2:f.root===0||f.root===1)&&!seen.has(f.resource_id)&&seen.add(f.resource_id));
-  if(!files.length){closeWebTab(reserved);d.close();return window.lmOpenMybox(propertyKey,options);}
+  if(!files.length){closeWebTab(reserved);host.innerHTML='<p>'+(photos?'이 매물에 연결된 MYBOX 사진이 없습니다.':'이 매물에 연결된 MYBOX 물건장이 없습니다.')+'</p><button type="button" data-manage>MYBOX에서 찾아 연결</button>';host.querySelector('[data-manage]').onclick=()=>{d.close();void window.lmOpenMybox(propertyKey,options)};return;}
+
   const active=files.filter(f=>!f.missing);
   const change=document.createElement('button');change.type='button';change.textContent='연결 변경';change.onclick=()=>{d.close();void window.lmOpenMybox(propertyKey,options)};
   if(photos){const images=active.filter(f=>/\.(jpe?g|png|webp|gif)$/i.test(f.name));if(images.length){d.close();return gallery(images,0);}}
@@ -93,11 +106,11 @@ window.lmOpenMyboxLinked=async function(propertyKey,options={}){
 
 };
 function bindConnectionActions(){
- for(const button of document.querySelectorAll('[data-mybox-property][data-mybox-mode]:not([data-mybox-edit])')){
+ for(const button of document.querySelectorAll('#propertyForm [data-mybox-property][data-mybox-mode]:not([data-mybox-edit]),[data-mybox-detail] [data-mybox-property][data-mybox-mode]:not([data-mybox-edit])')){
   if(button.nextElementSibling?.hasAttribute('data-mybox-edit'))continue;
   const edit=button.cloneNode(false);edit.dataset.myboxEdit='true';edit.textContent='연결 변경';edit.className='alt';button.after(edit);
  }
 }
 let connectionBindTimer;new MutationObserver(()=>{clearTimeout(connectionBindTimer);connectionBindTimer=setTimeout(bindConnectionActions,50)}).observe(document.body,{childList:true,subtree:true});bindConnectionActions();
-document.addEventListener('click',e=>{const photo=e.target.closest?.('[data-mybox-photos]');if(photo){e.preventDefault();e.stopPropagation();void window.lmOpenMyboxPhotos(photo.dataset.myboxPhotos);return}const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();const options={mode:b.dataset.myboxMode,keyword:b.dataset.myboxKeyword};if(b.dataset.myboxMode&&!b.hasAttribute('data-mybox-edit'))void window.lmOpenMyboxLinked(b.dataset.myboxProperty,options);else void window.lmOpenMybox(b.dataset.myboxProperty,options)}});
+document.addEventListener('click',e=>{const photo=e.target.closest?.('[data-mybox-photos]');if(photo){e.preventDefault();e.stopPropagation();void window.lmOpenMyboxPhotos(photo.dataset.myboxPhotos);return}const b=e.target.closest?.('[data-mybox-property]');if(b){e.preventDefault();e.stopPropagation();const options={mode:b.dataset.myboxMode,keyword:b.dataset.myboxKeyword};if(b.dataset.myboxMode&&!b.hasAttribute('data-mybox-edit'))void window.lmOpenMyboxLinked(b.dataset.myboxProperty,options);else void window.lmOpenMybox(b.dataset.myboxProperty,options)}});
 })();

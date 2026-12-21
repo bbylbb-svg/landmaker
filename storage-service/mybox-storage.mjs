@@ -39,6 +39,12 @@ export class MyboxStorage{
 
  async bytes(file,parent){const item=await this.api('drive/resources/'+encodeURIComponent(file.resourceId));if(item.type!=='file'||item.parentId!==parent||item.name!==file.name)throw Error('managed_changed');
   const d=await this.api('drive/files/'+encodeURIComponent(file.resourceId)+'/download');const r=await this.fetcher(storageURL(d.downloadUrl),{redirect:'error',signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error('mybox_read_'+r.status);return r;}
+ async webOpen(key){
+  if(!/^documents\//.test(key))throw Error('managed_key');const f=await this.find(key);if(!f.file)throw Error('managed_missing');
+  const item=await this.api('drive/resources/'+encodeURIComponent(f.file.resourceId));if(item.type!=='file'||item.parentId!==f.parent||item.name!==f.name)throw Error('managed_changed');
+  const url=new URL('https://mybox.naver.com/main/web/my/doc-viewer');url.search=new URLSearchParams({resourceKey:f.parent,fileResourceKey:item.resourceId,downloadable:'true',editable:'true'}).toString();
+  return {url:url.href,resourceId:item.resourceId,webEditable:Number(item.size)>0&&Number(item.size)<60*1024*1024};
+ }
  async get(key,{managedOnly=false}={}){const f=await this.find(key);if(!f.file)return !managedOnly&&this.legacy?this.legacy.get(key):null;const r=await this.bytes(f.file,f.parent);return {body:r.body};}
  async put(key,content){const bytes=content instanceof Uint8Array?content:new Uint8Array(content),f=await this.find(key,true),hash=await sha256(bytes);
   const verify=async found=>{if(!found||Number(found.size)!==bytes.length)throw Error('mybox_verify_size');const r=await this.bytes(found,f.parent);if(await sha256(await r.arrayBuffer())!==hash)throw Error('mybox_verify_hash');};

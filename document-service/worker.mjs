@@ -34,7 +34,12 @@ export function createDocumentHandler(factory=env=>new DocumentStore(env)){retur
    await env.PHOTOS.put(r.object_key,content,{httpMetadata:{contentType:'application/octet-stream'}});return json(await store.call(uid,'complete',{propertyId,fileId:r.fileId,lease:r.lease}));
   }
   if(path!=='/api')bad(404,'요청 경로 오류');let p;try{p=JSON.parse(new TextDecoder().decode(await body(req,32*1024)));}catch(e){if(e.status)throw e;bad(400,'요청 형식 오류');}const {action,...args}=p||{};
-  if(!['list','usage','ticket','delete','restore'].includes(action))bad(400,'지원하지 않는 문서 작업입니다.');
+  if(!['list','usage','ticket','delete','restore','webOpen'].includes(action))bad(400,'지원하지 않는 문서 작업입니다.');
+  if(action==='webOpen'){
+   const file=await store.call(uid,'checkDownload',args);
+   if(!/\.xlsx?$/i.test(file.file_name)||typeof env.PHOTOS.webOpen!=='function')bad(400,'이 문서는 MYBOX에서 직접 확인해 주세요.');
+   return json({...await env.PHOTOS.webOpen(file.object_key),name:file.file_name});
+  }
   if(action==='ticket'){await store.call(uid,'checkDownload',args);const ticket=await signTicket({kind:'document',uid,propertyId:args.propertyId,fileId:args.fileId,exp:Math.floor(Date.now()/1000)+60},env.TICKET_SECRET);return json({url:url.origin+base+'/download?ticket='+ticket,expiresIn:60});}
   return json(await store.call(uid,action,args));
  }catch(e){return json({error:e.status?e.message:'문서 처리에 실패했습니다. 잠시 후 재시도하세요.'},e.status||503);}

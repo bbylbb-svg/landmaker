@@ -21,6 +21,6 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix photo-service --no-audit --no-fund
-      - run: node --test storage-service/mybox-storage.test.mjs photo-service/test/photos.test.mjs photo-service/test/documents.test.mjs photo-service/test/ncloud.test.mjs
+      - run: node --test storage-service/*.test.mjs photo-service/test/photos.test.mjs photo-service/test/documents.test.mjs photo-service/test/ncloud.test.mjs
       - run: NODE_PATH=photo-service/node_modules node --test tests/customer-recovery.test.cjs
       - run: node tests/unified-external-delete.test.cjs

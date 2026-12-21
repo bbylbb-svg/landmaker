@@ -11,6 +11,7 @@ export class NcloudStorage {
   this.accessKey=accessKey;this.secretKey=secretKey;this.bucket=bucket;this.fetcher=fetcher;this.clock=clock;
  }
  async request(method,key,body,metadata={}){
+  if(!['GET','HEAD','PUT','DELETE'].includes(method))throw Error('지원하지 않는 저장소 작업');
   if(!/^(?:photos\/[a-f0-9-]+\/(full|thumb)\.jpg|documents\/[a-f0-9-]+\/original\.(xlsx|xls|pdf|docx|doc|pptx|ppt|hwp|hwpx))$/.test(key))throw Error('사진 저장 경로 오류');
   const host='kr.object.ncloudstorage.com',path='/'+segment(this.bucket)+'/'+key.split('/').map(segment).join('/');
   const timestamp=this.clock().toISOString().replace(/[:-]|\.\d{3}/g,''),date=timestamp.slice(0,8),payload=await sha256(body||new Uint8Array());
@@ -24,10 +25,12 @@ export class NcloudStorage {
   // Fetch supplies Host and Content-Length. Never redirect signed requests to another origin.
   delete headers.host;
   const response=await this.fetcher('https://'+host+path,{method,headers,...(body?{body}:{}),redirect:'error',signal:AbortSignal.timeout(25000)});
-  if(response.status===404&&method==='GET')return null;
-  if(!response.ok)throw Error('비공개 사진 저장소 요청 실패 ('+response.status+')');
+  if(response.status===404&&['GET','HEAD'].includes(method))return null;
+  if(!response.ok){const e=Error('비공개 사진 저장소 요청 실패 ('+response.status+')');e.status=response.status;throw e;}
   return response;
  }
+ async head(key){return this.request('HEAD',key);}
+ async remove(key){await this.request('DELETE',key);}
  async put(key,bytes,options={}){await this.request('PUT',key,bytes,options.httpMetadata);}
  async get(key){const response=await this.request('GET',key);return response?{body:response.body}:null;}
 }

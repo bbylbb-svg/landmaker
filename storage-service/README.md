@@ -15,3 +15,9 @@ Photo/document delivery still validates staff rights in the original API and tra
 Official API: https://developers.mybox.naver.com/docs/files_upload and https://developers.mybox.naver.com/docs/files_download . Folder resolution uses exact scoped paths and resource ancestry, and file lookup uses the managed folder's paged resource listing (search does not support a `name`/`parentId` filter).
 
 Directory IDs are kept in the server-only control row to avoid repeating rate-limited folder searches. Each request validates the managed folder, photo root, and their original parent identities before using a hint. Requests are paced and one bounded 429 retry respects Retry-After. The immutable backup name includes a content digest, allowing identical backup requests to reuse and reverify a copy.
+
+## Explicitly authorized legacy cleanup
+
+The job-token-only `purgeLegacy` action is never scheduled automatically. It accepts no client-selected key list. Only catalogued photo/document keys in the completed migration checkpoint qualify. Each MYBOX copy and existing legacy object must match the catalogued size and digest; then DELETE applies only to the legacy Ncloud object and HEAD must return not found. Progress is retained in the service-only control row. This path cannot delete any MYBOX file, backup, directory or arbitrary bucket key. All property links and metadata remain available for MYBOX views.
+
+Property lists and detail/edit screens use MYBOX workbook/photo view buttons, and the retired duplicate upload widgets are hidden in MYBOX-only mode. Managed uploads that were migrated retain their original property association and appear alongside the existing MYBOX links. Workbooks resolve an authenticated MYBOX viewer instead of downloading the XLSX into a local editor. Multiple linked ledgers display their filenames for selection; missing links are explained before opening an explicit connection picker. The photo gallery keeps its within-dialog cache.
