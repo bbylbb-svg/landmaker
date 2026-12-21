@@ -424,7 +424,7 @@ if(cloud){
  const online=()=>{void publishPending().catch(error=>cloudStatus('공용 저장 재시도 대기 · '+error.message));void refreshMarks();void refreshDelta().catch(error=>cloudStatus('새 대화 수신 실패 · 자동 재시도 · '+error.message));void sync(true)};
  const focus=()=>{if(!document.hidden)online();};
  window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus);
- const markTimer=setInterval(()=>{if(!current()){clearInterval(markTimer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);return}if(!document.hidden)void refreshMarks();},5000);
+ const markTimer=setInterval(()=>{if(!current()){clearInterval(markTimer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus);return}if(!document.hidden)void refreshMarks();},30000);
  void refreshMarks();
  window.addEventListener('online',online);
  const timer=setInterval(()=>{

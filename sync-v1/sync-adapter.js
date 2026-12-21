@@ -45,7 +45,7 @@ async function lmSyncRequest(operation,testId=lmSyncSandbox){
 }
 async function lmSyncCheckpoint(){
  const rows=(await lmSyncRows()).filter(x=>x.status==='applied'&&!x.checkpointed);if(!rows.length)return;
- const latest=await cloudRPC('lm_cloud_read',{});if(!latest?.data||!Number.isFinite(latest.version))throw Error('저장 후 확인 조회 실패');
+ const latest=await lmReadCloudSmall();if(!latest?.data||!Number.isFinite(latest.version))throw Error('저장 후 확인 조회 실패');
  const old=await lmLocalRead(),archives=lmSyncEngine.clone(old?.archives||{tables:{}});archives.tables??={};
  for(const row of rows.filter(x=>x.operation.target==='table')){
   if(lmSyncSandbox){lmSyncEngine.apply({archives},row.operation);continue;}
@@ -103,19 +103,32 @@ archiveAPI=async function(table,params={},method='GET',body=null){
  await lmSyncLocalTableSave(table,before,after);lmSyncArchiveBases.set(table+'|'+identity,lmSyncEngine.clone(after));
  await lmSyncFlush();return [after];
 };
+async function lmReadCloudSmall(){
+ if(lmSyncSandbox)return cloudRPC('lm_cloud_read',{});
+ const snapshot=await lmLocalRead(),valid=snapshot?.data&&Number.isSafeInteger(snapshot.version);
+ const result=await cloudRPC('lm_cloud_delta',{p_version:valid?snapshot.version:-1});
+ return window.LMTransfer.apply(valid?snapshot:null,result);
+}
 async function lmSyncPull(){
- const latest=await cloudRPC('lm_cloud_read',{});if(!latest?.data||!Number.isFinite(latest.version))throw Error('최신 공동자료 조회 실패');
- if(latest.version===lmSyncLastPulledVersion&&Date.now()-lmSyncLastArchiveRefresh<60000)return;
- const cached=await lmLocalRead();let archives=cached?.archives;
- if(!lmSyncSandbox&&archives?.completedAt&&Date.now()-lmSyncLastArchiveRefresh>60000){
-  archives=lmSyncEngine.clone(archives);
-  for(const [table,key]of Object.entries(lmSyncEngine.tableKeys)){let after=null;const all=[];for(;;){const rows=await lmArchiveNetwork(table,{select:'*',order:key+'.asc',limit:'1000',...(after?{[key]:'gt.'+after}:{})});if(!Array.isArray(rows))throw Error('PC 사본 갱신 응답 오류');all.push(...rows);if(rows.length<1000)break;const next=String(rows.at(-1)[key]);if(next===after)throw Error('PC 사본 페이지 반복');after=next}archives.tables[table]=all;}
-  lmSyncLastArchiveRefresh=Date.now();
+ const actor=lmSyncActor,sessionCurrent=()=>!!authToken&&lmSyncActor===actor&&!window.lmOfflineMode;
+ const latest=await lmReadCloudSmall();if(!latest?.data||!Number.isFinite(latest.version))throw Error('최신 공동자료 조회 실패');
+ if(!sessionCurrent()||latest.version<cloudVersion)return;
+ const needsArchive=Date.now()-lmSyncLastArchiveRefresh>=60000;
+ if(latest.version!==lmSyncLastPulledVersion||needsArchive){
+  const cached=await lmLocalRead();let archives=cached?.archives;
+  if(!lmSyncSandbox&&archives?.completedAt&&needsArchive){
+   const state=await cloudRPC('lm_transfer_state',{});archives=lmSyncEngine.clone(archives);archives.transferHashes??={};
+   for(const [table,key]of Object.entries(lmSyncEngine.tableKeys)){
+    if(!state.archives?.[table])throw Error('사본 변경 확인 실패');
+    if(archives.transferHashes[table]===state.archives[table])continue;
+    let after=null;const all=[];for(;;){const batch=await lmArchiveNetwork(table,{select:'*',order:key+'.asc',limit:'1000',...(after?{[key]:'gt.'+after}:{})});if(!Array.isArray(batch))throw Error('PC 사본 갱신 응답 오류');all.push(...batch);if(batch.length<1000)break;const next=String(batch.at(-1)[key]);if(next===after)throw Error('PC 사본 페이지 반복');after=next}archives.tables[table]=all;archives.transferHashes[table]=state.archives[table];
+   }
+  }
+  if(!sessionCurrent()||latest.version<cloudVersion)return;
+  await window.lmCacheSnapshot(latest.data,latest.version,archives);lmSyncLastPulledVersion=latest.version;lmSyncLastArchiveRefresh=Date.now();
  }
- await window.lmCacheSnapshot(latest.data,latest.version,archives);
- lmSyncLastPulledVersion=latest.version;if(lmSyncSandbox)lmSyncLastArchiveRefresh=Date.now();
  const pending=(await lmSyncRows()).some(x=>['pending','conflict'].includes(x.status));
- if(!lmSyncSaving&&!pending&&!lmFormDirty&&!window.lmPropertyDraftDirty&&!document.querySelector('#propertyForm,#customerForm')&&lmSyncEngine.equal(db,lmSyncTail)){
+ if(sessionCurrent()&&latest.version>=cloudVersion&&!lmSyncSaving&&!pending&&!lmSyncHasOpenEditor()&&lmSyncEngine.equal(db,lmSyncTail)){
   db={...empty(),...latest.data};lmSyncTail=lmSyncEngine.clone(db);cloudVersion=latest.version;cloudLastSaved=JSON.stringify(db);lmAuditBaseline=lmAuditSnapshot();
  }
 }

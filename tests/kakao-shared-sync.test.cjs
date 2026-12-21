@@ -27,29 +27,29 @@ function server(){const s={messages:new Map(),marks:new Map(),memos:new Map(),bo
 test('separate PCs share checks and photos while each account sees only its own bookmarks',async()=>{
  const s=server(),a=await device('이보배',s),b=await device('이보배',s),c=await device('윤혜성',s);
  try{
-  a.host.querySelector('[data-kakao-mark="one"]').click();await flush();await b.tick(5000);await c.tick(5000);
+  a.host.querySelector('[data-kakao-mark="one"]').click();await flush();await b.tick(30000);await c.tick(30000);
   assert.match(b.host.querySelector('[data-kakao-bookmark-label]').textContent,/1개/);
   assert.match(c.host.querySelector('[data-kakao-bookmark-label]').textContent,/대화마다/);
   assert.equal(c.host.querySelector('[data-kakao-mark="photo"]').disabled,false);
-  c.host.querySelector('[data-kakao-mark="photo"]').click();await flush();await a.tick(5000);
+  c.host.querySelector('[data-kakao-mark="photo"]').click();await flush();await a.tick(30000);
   assert.equal(a.host.querySelector('[data-kakao-mark="photo"]').textContent,'☆ 북마크 추가');
-  b.host.querySelector('[data-kakao-bookmark-clear]').click();await flush();await a.tick(5000);await c.tick(5000);
+  b.host.querySelector('[data-kakao-bookmark-clear]').click();await flush();await a.tick(30000);await c.tick(30000);
   assert.match(a.host.querySelector('[data-kakao-bookmark-label]').textContent,/대화마다/);
   assert.match(c.host.querySelector('[data-kakao-bookmark-label]').textContent,/1개/);
-  a.host.querySelector('[data-kakao-checked="one"]').click();await flush();await b.tick(5000);await c.tick(5000);
+  a.host.querySelector('[data-kakao-checked="one"]').click();await flush();await b.tick(30000);await c.tick(30000);
   assert.equal(b.host.querySelector('[data-kakao-checked="one"]'),null);assert.equal(c.host.querySelector('[data-kakao-checked="one"]'),null);
   b.host.querySelector('[data-kakao-completed]').click();assert.equal(b.host.querySelector('[data-kakao-checked="one"]').checked,true);
-  b.host.querySelector('[data-kakao-checked="one"]').click();await flush();await c.tick(5000);assert(c.host.querySelector('[data-kakao-checked="one"]'));
-  const form=a.host.querySelector('[data-kakao-photo-memo="photo"]');form.elements.memo.value='공장 내부';form.dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await c.tick(5000);
+  b.host.querySelector('[data-kakao-checked="one"]').click();await flush();await c.tick(30000);assert(c.host.querySelector('[data-kakao-checked="one"]'));
+  const form=a.host.querySelector('[data-kakao-photo-memo="photo"]');form.elements.memo.value='공장 내부';form.dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await c.tick(30000);
   assert.equal(c.host.querySelector('[data-kakao-photo-memo="photo"] input').value,'공장 내부');
-  form.elements.memo.value='';form.dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await c.tick(5000);
+  form.elements.memo.value='';form.dispatchEvent(new a.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await c.tick(30000);
   assert.equal(c.host.querySelector('[data-kakao-photo-memo="photo"] input').value,'');
   // Initial full history is not fetched again while polling new messages.
   s.messages.set('new',{id:'new',revision:++s.revision,message:{room:'업무방',date:'2026-12-16',time:'오전 10:00',author:'직원',text:'다른 PC 새 대화'}});
   await c.tick(20000);assert(c.host.querySelector('[data-kakao-message-id="new"]'));assert.equal(c.calls.full,1);assert(c.calls.changes>0);
   // A failed memo save is shown as a failure, and a retry can be shared.
   s.failMemo=true;const cf=c.host.querySelector('[data-kakao-photo-memo="photo"]');cf.elements.memo.value='재시도 메모';cf.dispatchEvent(new c.w.Event('submit',{bubbles:true,cancelable:true}));await flush();assert.match(cf.querySelector('[role=status]').textContent,/저장 실패/);
-  s.failMemo=false;cf.dispatchEvent(new c.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await a.tick(5000);assert.equal(a.host.querySelector('[data-kakao-photo-memo="photo"] input').value,'재시도 메모');
+  s.failMemo=false;cf.dispatchEvent(new c.w.Event('submit',{bubbles:true,cancelable:true}));await flush();await a.tick(30000);assert.equal(a.host.querySelector('[data-kakao-photo-memo="photo"] input').value,'재시도 메모');
  }finally{a.close();b.close();c.close();}
 });
 test('deployed inline archive is identical to the tested module',()=>{const html=fs.readFileSync('index.html','utf8');assert.equal(html.split('<script id="lm-kakao-archive">')[1].split('</script>')[0],code);});
