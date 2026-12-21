@@ -5,14 +5,25 @@ async function lmCommitCustomerChange(beforeText){
   if(typeof lmIsLocal==='function'&&lmIsLocal()){await lmQueueDurableSave();return {ok:true,version:cloudVersion,localOnly:true};}
   if(cloudBusy||cloudPending||lmSyncSaving||lmSyncBusy)throw Error('다른 저장이 진행 중입니다. 잠시 후 다시 처리해 주세요.');
   cloudBusy=true;lmSyncBusy=true;locked=true;
+  if(typeof lmSyncCheckpoint==='function')await lmSyncCheckpoint();
   const journal=await lmSyncRows();
-  if(journal.some(x=>!x.checkpointed&&['pending','conflict'].includes(x.status)))throw Error('PC 전송 대기 또는 충돌 자료가 있습니다. 저장·동기화 관리에서 먼저 확인해 주세요.');
+  const before=JSON.parse(beforeText),desired=JSON.parse(desiredText);
+  const changes=lmSyncEngine.diff(before,desired);
+  const waiting=journal.filter(x=>!x.checkpointed&&['pending','conflict'].includes(x.status));
+  const related=waiting.filter(({operation:op})=>changes.some(c=>
+   (c.target===op.target&&c.collection===op.collection&&c.record_id===op.record_id)||
+   (op.target==='table'&&((['lm_onenote_customer_profiles','lm_onenote_edits'].includes(op.collection)&&c.record_id==='note:'+op.record_id)||(op.collection==='lm_access_customer_profiles'&&c.record_id==='access:'+op.record_id)))||
+   (c.collection==='customers'&&[op.before,op.after].some(v=>v&&(v.customerId===c.record_id||v.customerIds?.includes(c.record_id)||[...(v.landOwners||[]),...(v.buildingOwners||[])].some(o=>o.customerId===c.record_id))))));
+  if(related.length)throw Error('선택한 고객 또는 연결 자료에 미전송·충돌 내용이 있습니다. 저장 내역에서 해당 자료를 먼저 확인해 주세요.');
   const pending=await lmSafeGet();if(pending)await lmSafeArchivePending(pending);
-  const result=await LMCustomerRecovery.commit({base:JSON.parse(cloudLastSaved||beforeText),desired:JSON.parse(desiredText),read:()=>cloudRPC('lm_cloud_read',{}),write:(version,data)=>cloudRPC('lm_cloud_write',{p_expected_version:version,p_data:data}),merge:lmSafeThreeWay,equal:lmSyncEngine.equal,unchanged:()=>JSON.stringify(db)===desiredText});
+  const result=await LMCustomerRecovery.commit({base:before,desired,read:()=>cloudRPC('lm_cloud_read',{}),write:(version,data)=>cloudRPC('lm_cloud_write',{p_expected_version:version,p_data:data}),merge:lmSafeThreeWay,equal:lmSyncEngine.equal,unchanged:()=>JSON.stringify(db)===desiredText});
   committed=true;cloudVersion=result.version;cloudLastSaved=JSON.stringify({...empty(),...result.data});
   if(JSON.stringify(db)!==desiredText)throw Error('서버 처리는 완료됐지만 화면에 새 입력이 있습니다. PC 자료를 보관하고 최신 자료로 계속해 주세요.');
-  db=JSON.parse(cloudLastSaved);lmSyncTail=lmSyncEngine.clone(db);lmAuditBaseline=lmAuditSnapshot();
-  await window.lmCacheSnapshot(db,cloudVersion).catch(e=>lmLocalStatus('PC 사본 갱신 실패: '+e.message));
+  db=JSON.parse(cloudLastSaved);
+  // Keep unrelated unsent edits visible on this PC without including them in the CAS write.
+  for(const row of waiting)if(row.operation.target!=='table')lmSyncEngine.apply(db,row.operation);
+  lmSyncTail=lmSyncEngine.clone(db);lmAuditBaseline=lmAuditSnapshot();
+  await window.lmCacheSnapshot(JSON.parse(cloudLastSaved),cloudVersion).catch(e=>lmLocalStatus('PC 사본 갱신 실패: '+e.message));
   document.getElementById('lmCustomerRecovery')?.remove();return {ok:true,version:result.version};
  }catch(e){if(!committed&&JSON.stringify(db)===desiredText)db=JSON.parse(beforeText);throw e;}
  finally{if(locked){cloudBusy=false;lmSyncBusy=false;void lmSyncStatus();}}

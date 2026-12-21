@@ -1,0 +1,26 @@
+name: Managed storage and customer deletion checks
+on:
+  push:
+    paths:
+      - 'storage-service/**'
+      - 'supabase/functions/landmaker-storage/**'
+      - 'ui/customer-recovery*'
+      - 'tests/customer-recovery*'
+      - 'tests/unified-external-delete*'
+      - 'index.html'
+      - '.github/workflows/managed-storage-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix photo-service --no-audit --no-fund
+      - run: node --test storage-service/mybox-storage.test.mjs photo-service/test/photos.test.mjs photo-service/test/documents.test.mjs photo-service/test/ncloud.test.mjs
+      - run: NODE_PATH=photo-service/node_modules node --test tests/customer-recovery.test.cjs
+      - run: node tests/unified-external-delete.test.cjs

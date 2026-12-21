@@ -1,0 +1,16 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {MyboxStorage,objectName,storageURL,MANAGED_ROOT} from './mybox-storage.mjs';
+const key='photos/abcdef01/full.jpg';
+function fixture({moved=false,corrupt=false}={}){let folder=false,file=null,bytes=new Uint8Array(),writes=0;const calls=[];const fetcher=async(url,init={})=>{calls.push({url,init});const u=new URL(url);if(u.hostname==='files.naver.com'){
+ assert.equal(init.headers?.Authorization,undefined);if(init.method==='POST'){writes++;bytes=new Uint8Array(await init.body.get('Filedata').arrayBuffer());file={name:objectName(key),parentId:'managed',resourceId:'file',type:'file',size:bytes.length};return new Response('{}');}return new Response(corrupt?new Uint8Array([9]):bytes);}
+ assert.equal(init.headers.Authorization,'Bearer TEST_SERVER_TOKEN');const p=u.pathname.replace('/v1/','');
+ let result;if(p==='search/resources/folders')result={resources:u.searchParams.get('path')===MANAGED_ROOT?[{resourceId:'root',path:MANAGED_ROOT}]:folder?[{resourceId:'managed',name:'_랜드메이커',parentId:'root',path:MANAGED_ROOT+'_랜드메이커/'}]:[]};
+ else if(p==='drive/folders'){const b=JSON.parse(init.body);assert.equal(b.parentId,'root');folder=true;result={resourceId:'managed'};}
+ else if(p==='drive/resources/managed')result={type:'folder',parentId:moved?'personal':'root',name:'_랜드메이커'};
+ else if(p==='drive/folders/managed/resources')result={resources:file?[file]:[]};
+ else if(p==='drive/resources/file')result=file;
+ else if(p==='drive/files/file/download')result={downloadUrl:'https://files.naver.com/read'};
+ else if(p==='drive/files'){const b=JSON.parse(init.body);assert.equal(b.parentId,'managed');assert.equal(b.isOverwrite,false);result={uploadUrl:'https://files.naver.com/upload'};}
+ else throw Error('unexpected '+p);return Response.json(result);};return {storage:new MyboxStorage({token:'TEST_SERVER_TOKEN',fetcher}),calls,writes:()=>writes};}
+test('managed upload verifies bytes and retries without overwriting the existing file',async()=>{const f=fixture(),bytes=new Uint8Array([1,2,3]);await f.storage.put(key,bytes);await f.storage.put(key,bytes);assert.equal(f.writes(),1);assert.deepEqual(new Uint8Array(await new Response((await f.storage.get(key)).body).arrayBuffer()),bytes);await assert.rejects(f.storage.put(key,new Uint8Array([7,8,9])),/hash/);assert.equal(f.writes(),1);assert(f.calls.every(c=>!['DELETE','PATCH','PUT'].includes(c.init.method)));});
+test('moved managed folder, bad file data and unsafe keys are rejected',async()=>{const moved=fixture({moved:true});await assert.rejects(moved.storage.put(key,new Uint8Array([1])),/scope/);const corrupt=fixture({corrupt:true});await assert.rejects(corrupt.storage.put(key,new Uint8Array([1])),/hash/);for(const bad of ['../personal','photos/../full.jpg','backups/../../private.json'])assert.throws(()=>objectName(bad));for(const url of ['http://files.naver.com/a','https://naver.com.evil.test/a','https://user:pass@naver.com/a'])assert.throws(()=>storageURL(url));});
+test('legacy read is used only when the managed file is absent, never for managed-only verification',async()=>{const f=fixture();let reads=0;f.storage.legacy={get:async()=>{reads++;return {body:'old'};}};assert.equal((await f.storage.get(key)).body,'old');assert.equal(await f.storage.get(key,{managedOnly:true}),null);assert.equal(reads,1);});
