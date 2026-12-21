@@ -1,7 +1,7 @@
 // NAVER storage deployment entry. No files are saved in the Edge Function filesystem.
 import {createHandler} from '../../../photo-service/worker.mjs';
 import {NcloudStorage} from '../../../photo-service/ncloud-storage.mjs';
-import {MyboxStorage} from '../../../storage-service/mybox-storage.mjs';
+import {MyboxStorage,supabaseDirectory} from '../../../storage-service/mybox-storage.mjs';
 const handler=createHandler();
 Deno.serve(async(request:Request)=>{
  try{
@@ -21,7 +21,7 @@ Deno.serve(async(request:Request)=>{
    TICKET_SECRET:Deno.env.get('LM_PHOTO_TICKET_SECRET'),
    ALLOWED_ORIGINS:Deno.env.get('LM_PHOTO_ALLOWED_ORIGINS')||'',
    API_BASE_PATH:'/functions/v1/landmaker-photos',
-   PHOTOS:new MyboxStorage({token:Deno.env.get('MYBOX_ACCESS_TOKEN'),legacy})
+   PHOTOS:new MyboxStorage({token:Deno.env.get('MYBOX_ACCESS_TOKEN'),legacy,directoryStore:supabaseDirectory(Deno.env.get('SUPABASE_URL'),Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))})
   };
   return await handler(request,env);
  }catch{return new Response(JSON.stringify({error:'사진 저장소 연결 준비 중입니다.'}),{status:503,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});}

@@ -1,4 +1,4 @@
-import {MyboxStorage} from '../../../storage-service/mybox-storage.mjs';
+import {MyboxStorage,supabaseDirectory} from '../../../storage-service/mybox-storage.mjs';
 import {NcloudStorage} from '../../../photo-service/ncloud-storage.mjs';
 import {sha256} from '../../../photo-service/image.mjs';
 const base=Deno.env.get('SUPABASE_URL'),service=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -11,6 +11,7 @@ Deno.serve(async req=>{
   if(req.headers.get('Origin')&&req.headers.get('Origin')!==origin)return reply({error:'origin'},403);
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
   if(req.method!=='POST')return reply({error:'method'},405);
+  if(Number(req.headers.get('content-length'))>4096)return reply({error:'size'},413);
   const body=await req.json();
   const job=await db('rpc/lm_mybox_job_auth',{p_token:req.headers.get('x-job-token')});
   if(!job){
@@ -22,7 +23,7 @@ Deno.serve(async req=>{
   }
   if(!['probe','migrate','backup'].includes(body.action))return reply({error:'action'},400);
   let legacy=null;try{legacy=new NcloudStorage({accessKey:Deno.env.get('NCLOUD_PHOTO_ACCESS_KEY'),secretKey:Deno.env.get('NCLOUD_PHOTO_SECRET_KEY'),bucket:Deno.env.get('NCLOUD_PHOTO_BUCKET')});}catch{}
-  const storage=new MyboxStorage({token:Deno.env.get('MYBOX_ACCESS_TOKEN'),legacy});
+  const storage=new MyboxStorage({token:Deno.env.get('MYBOX_ACCESS_TOKEN'),legacy,directoryStore:supabaseDirectory(Deno.env.get('SUPABASE_URL'),Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))});
   if(body.action==='probe'){
    const text=JSON.stringify({format:'landmaker-storage-check',createdAt:new Date().toISOString()}),bytes=new TextEncoder().encode(text),key='backups/check-'+crypto.randomUUID()+'.json';
    await storage.put(key,bytes);return reply({ok:true,verified:true,bytes:bytes.length});
@@ -40,11 +41,12 @@ Deno.serve(async req=>{
    }
    return reply({ok:true,verified:done.size,total:objects.length,complete:done.size>=objects.length});
   }
-  const latest=(await db('lm_cloud_workspace?select=version,data&limit=1'))[0];if(!latest?.data)throw Error('source_missing');
+  const latest=(await db('lm_cloud_workspace?select=version,data,updated_at&limit=1'))[0];if(!latest?.data)throw Error('source_missing');
   const day=new Date().toISOString().slice(0,10),state=(await db('lm_storage_control?id=eq.1'))[0]?.state||{};
   const retained=await db('rpc/lm_storage_business_backup',{});
-  const payload={format:'landmaker-cloud-backup',backupFormatVersion:2,serverVersion:latest.version,exportedAt:new Date().toISOString(),data:latest.data,retainedBusinessBackup:retained,files:{photos:await db('lm_photo_assets?select=*&order=id'),photoLinks:await db('lm_photo_links?select=*'),documents:await db('lm_document_files?select=*&order=id')}};
-  const key='backups/workspace-'+day+'-v'+latest.version+'-'+crypto.randomUUID()+'.json',bytes=new TextEncoder().encode(JSON.stringify(payload));
+  const payload={format:'landmaker-cloud-backup',backupFormatVersion:2,serverVersion:latest.version,snapshotUpdatedAt:latest.updated_at,data:latest.data,retainedBusinessBackup:retained,files:{photos:await db('lm_photo_assets?select=*&order=id'),photoLinks:await db('lm_photo_links?select=*'),documents:await db('lm_document_files?select=*&order=id')}};
+  const bytes=new TextEncoder().encode(JSON.stringify(payload)),digest=await sha256(bytes);
+  const key='backups/workspace-'+day+'-v'+latest.version+'-'+digest+'.json';
   await storage.put(key,bytes);
   const backup={day,version:latest.version,bytes:bytes.length,verified:true,key};
   const current=(await db('lm_storage_control?id=eq.1'))[0]?.state||{};

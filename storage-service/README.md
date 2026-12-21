@@ -13,3 +13,5 @@ A daily 03:00 Korea-time job stores the shared workspace, retained MYBOX-link mi
 Photo/document delivery still validates staff rights in the original API and travels through the Edge Function, so viewing files still consumes Supabase egress. These changes do not guarantee a monthly 5GB budget. Existing delta polling and photo caches must remain enabled. The PAT never goes to the browser. Short-lived upload/download URLs stay server-side.
 
 Official API: https://developers.mybox.naver.com/docs/files_upload and https://developers.mybox.naver.com/docs/files_download . Folder resolution uses exact scoped paths and resource ancestry, and file lookup uses the managed folder's paged resource listing (search does not support a `name`/`parentId` filter).
+
+Directory IDs are kept in the server-only control row to avoid repeating rate-limited folder searches. Each request validates the managed folder, photo root, and their original parent identities before using a hint. Requests are paced and one bounded 429 retry respects Retry-After. The immutable backup name includes a content digest, allowing identical backup requests to reuse and reverify a copy.

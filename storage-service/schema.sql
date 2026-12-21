@@ -1,5 +1,5 @@
 begin;
-create table if not exists public.lm_storage_control(id int primary key check(id=1), state jsonb not null default '{}');
+create table if not exists public.lm_storage_control(id int primary key check(id=1), state jsonb not null default '{}',directory jsonb);
 alter table public.lm_storage_control enable row level security;
 revoke all on public.lm_storage_control from public,anon,authenticated;
 grant select,insert,update on public.lm_storage_control to service_role;
