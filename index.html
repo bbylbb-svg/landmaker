@@ -61,6 +61,7 @@ function kakaoCloud(){
  }
  return {
   async list(table,order,onPage){
+   if(table==='messages'&&window.lmArchiveClient){const snapshot=await window.lmArchiveClient.read('lm_kakao_shared_messages');if(snapshot){const rows=window.LMOfflineQuery.select(snapshot.rows,{order},false);Object.defineProperty(rows,'snapshotCursor',{value:String(snapshot.cursor||0)});onPage?.(rows);return rows;}}
    const rows=[];
    for(let offset=0;;offset+=500){
     const batch=await call(table,'?order='+order+'&limit=500&offset='+offset);
@@ -289,7 +290,7 @@ async function refresh(){
     for(const row of rows)if(row.cloudId&&!common.has(row.cloudId))common.set(row.cloudId,row);rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];applyMarks();draw(null,2);
    }
    const messages=await cloud.list('messages','message->>date.desc,id',batch=>{cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');if(batch.length===500)showMessages(batch);});
-   showMessages(messages);messagesLoaded=true;
+   showMessages(messages);if(messages.snapshotCursor!==undefined)messageCursor=messages.snapshotCursor;messagesLoaded=true;
    // Revisions start at zero so uploads committed during the initial paginated read are replayed safely.
    await refreshDelta();await cacheMessages();cloudStatus('공용 '+rows.length+'건 · 변경사항 자동 반영 중');
   }else rows=local;
@@ -1164,7 +1165,7 @@ const memory=new Map();
 async function cache(key,value){if(value)memory.set(key,value);if(typeof indexedDB==='undefined')return value||memory.get(key);let db;try{db=await new Promise((resolve,reject)=>{const req=indexedDB.open('landmaker-transfer-cache-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});return await new Promise((resolve,reject)=>{const tx=db.transaction('snapshots',value?'readwrite':'readonly'),s=tx.objectStore('snapshots'),req=value?s.put(value,key):s.get(key);tx.oncomplete=()=>resolve(value||req.result||memory.get(key));tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}catch{return value||memory.get(key)}finally{db?.close()}}
 const api={apply,cache};root.LMTransfer=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);
-</script></head><body spellcheck="false"><header><button type="button" id="lmMobileMenu" aria-label="메뉴 열기" aria-expanded="false">☰</button><div><strong style="font-size:22px">랜드메이커</strong> <small>v14.5</small></div><span>고객 · 매물 · 일정 통합관리</span></header><div id="authInfo" class="auth-badge" hidden><button type="button" id="lmManualSync" onclick="lmManualSync()" title="서버 최신 자료 수동 불러오기">↻ 동기화</button><span id="authStaffName"></span><button type="button" id="authLogout" aria-label="현재 계정 로그아웃">로그아웃</button></div><div id="lmMobileBackdrop" aria-hidden="true"></div><aside id="nav"></aside><main><div id="view"></div></main><div id="detail" class="side hidden"></div><div id="lmSessionLoading" role="status" aria-live="polite"><div class="lm-session-loading-card"><div class="lm-session-spinner" aria-hidden="true"></div><strong>랜드메이커</strong><p>로그인 상태 확인 중...</p></div></div><div id="authGate"><div class="auth-box"><h1>랜드메이커</h1><p>직원 계정으로 로그인하세요.<br>아이디 저장은 이메일만 기억합니다. 자동로그인을 끄더라도 같은 탭에서 새로고침하면 로그인 상태가 유지됩니다.</p><form id="authForm" novalidate><label>직원 이메일<input type="email" id="authEmail" autocomplete="username" required></label><label>비밀번호<input type="password" id="authPassword" autocomplete="current-password" required></label><button type="button" id="authSubmit" onclick="window.landmakerLoginClick && window.landmakerLoginClick()">로그인</button><div class="login-preferences"><label style="display:flex;align-items:center;gap:9px;font-size:14px"><input type="checkbox" id="rememberEmail" style="width:auto;margin:0"> 아이디 저장</label><label style="display:flex;align-items:center;gap:9px;font-size:14px"><input type="checkbox" id="autoLogin" style="width:auto;margin:0"> 자동로그인 (개인 PC에서만)</label></div><p id="authProgress" aria-live="polite" style="color:#375d67;font-size:13px;min-height:20px">버튼을 누르면 연결 상태가 표시됩니다.</p><p class="auth-error" id="authError" role="alert"></p></form></div></div><script>
+</script><script src="archive-transfer/client.js?v=20261222-mybox-archive"></script></head><body spellcheck="false"><header><button type="button" id="lmMobileMenu" aria-label="메뉴 열기" aria-expanded="false">☰</button><div><strong style="font-size:22px">랜드메이커</strong> <small>v14.5</small></div><span>고객 · 매물 · 일정 통합관리</span></header><div id="authInfo" class="auth-badge" hidden><button type="button" id="lmManualSync" onclick="lmManualSync()" title="서버 최신 자료 수동 불러오기">↻ 동기화</button><span id="authStaffName"></span><button type="button" id="authLogout" aria-label="현재 계정 로그아웃">로그아웃</button></div><div id="lmMobileBackdrop" aria-hidden="true"></div><aside id="nav"></aside><main><div id="view"></div></main><div id="detail" class="side hidden"></div><div id="lmSessionLoading" role="status" aria-live="polite"><div class="lm-session-loading-card"><div class="lm-session-spinner" aria-hidden="true"></div><strong>랜드메이커</strong><p>로그인 상태 확인 중...</p></div></div><div id="authGate"><div class="auth-box"><h1>랜드메이커</h1><p>직원 계정으로 로그인하세요.<br>아이디 저장은 이메일만 기억합니다. 자동로그인을 끄더라도 같은 탭에서 새로고침하면 로그인 상태가 유지됩니다.</p><form id="authForm" novalidate><label>직원 이메일<input type="email" id="authEmail" autocomplete="username" required></label><label>비밀번호<input type="password" id="authPassword" autocomplete="current-password" required></label><button type="button" id="authSubmit" onclick="window.landmakerLoginClick && window.landmakerLoginClick()">로그인</button><div class="login-preferences"><label style="display:flex;align-items:center;gap:9px;font-size:14px"><input type="checkbox" id="rememberEmail" style="width:auto;margin:0"> 아이디 저장</label><label style="display:flex;align-items:center;gap:9px;font-size:14px"><input type="checkbox" id="autoLogin" style="width:auto;margin:0"> 자동로그인 (개인 PC에서만)</label></div><p id="authProgress" aria-live="polite" style="color:#375d67;font-size:13px;min-height:20px">버튼을 누르면 연결 상태가 표시됩니다.</p><p class="auth-error" id="authError" role="alert"></p></form></div></div><script>
 'use strict';
 (function(root){
  'use strict';
@@ -4228,7 +4229,7 @@ window.lmCacheSnapshot=function(data,version,archives){
   lmLocalStatus('PC 사본 준비됨 · 매물 '+next.data.properties.length+' · 고객 '+next.data.customers.length+(next.archives?' · 엑세스·원노트 포함':' · 엑세스·원노트 준비 중'));return next;
  });lmLocalQueue=task;return task;
 };
-window.lmEnsureOfflineArchives=async function(force=false){if(lmSyncSandbox)return;
+window.lmEnsureOfflineArchives=async function(force=false){if(lmSyncSandbox)return;if(force)window.lmArchiveClient?.invalidate();
  if(lmLocalArchiveBusy||window.lmOfflineMode||!navigator.onLine||!cloudReady||!authToken)return;
  lmLocalArchiveBusy=true;
  try{await lmLocalQueue.catch(()=>{});const old=await lmLocalRead();if(!force&&old?.archives?.tables?.lm_new_properties&&old?.archives?.completedAt)return;if(typeof window.lmBackupToPC!=='function')return;await window.lmBackupToPC(db,cloudVersion)}
@@ -4266,6 +4267,7 @@ const lmSyncSandbox=new URL(location.href).searchParams.get('lm-sync-sandbox');
 const lmSyncEngine=window.LMSyncEngine,LM_SYNC_DB='landmaker-sync-journal-v1'+(lmSyncSandbox?'-sandbox-'+lmSyncSandbox:'');
 let lmSyncActor='',lmSyncTail=null,lmSyncSerial=Promise.resolve(),lmSyncBusy=false,lmSyncSaving=0,lmSyncTimer,lmSyncNextAttempt=0,lmSyncFailures=0,lmSyncLastArchiveRefresh=0,lmSyncLastPulledVersion=-1;
 window.lmOfflineEditing=false;
+if(window.LMArchive?.createClient)window.lmArchiveClient=window.LMArchive.createClient({getToken:async()=>{await ensureFreshAuth();return authToken;},getUser:()=>authToken?lmSyncActor:'',base:()=>SB_URL,apiKey:()=>SB_KEY,cache:(key,value)=>window.LMTransfer?.cache(key,value),select:(...args)=>window.LMOfflineQuery.select(...args)});
 function lmSyncDB(name=LM_SYNC_DB){return new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onupgradeneeded=()=>{r.result.createObjectStore('operations',{keyPath:'id'});r.result.createObjectStore('metadata')};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
 async function lmSyncStore(mode,action,name=LM_SYNC_DB){const d=await lmSyncDB(name);try{return await new Promise((resolve,reject)=>{let tx;try{tx=d.transaction(['operations','metadata'],mode,{durability:'strict'})}catch{tx=d.transaction(['operations','metadata'],mode)}let result;const set=x=>result=x;action(tx.objectStore('operations'),tx.objectStore('metadata'),set);tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error('PC 저장이 중단됐습니다.'))})}finally{d.close()}}
 async function lmSyncRows(){return lmSyncStore('readonly',(s,m,set)=>{const r=s.getAll();r.onsuccess=()=>set(r.result.sort((a,b)=>a.sequence-b.sequence))})}
@@ -4348,6 +4350,7 @@ archiveAPI=async function(table,params={},method='GET',body=null){
  const separator=table.indexOf('?');if(separator>=0){params={...Object.fromEntries(new URLSearchParams(table.slice(separator+1))),...params};table=table.slice(0,separator)}
  const key=lmSyncEngine.tableKeys[table];
  if(lmIsLocal()&&(method==='GET'||method==='HEAD'||(table.startsWith('rpc/')&&['lm_search_access_customers','lm_search_onenote_pages'].includes(table.slice(4))))){const rows=await lmOfflineArchive(table,params,method,body);if(key&&Array.isArray(rows))for(const row of rows){const identity=String(row[key]??'');if(identity&&!lmSyncArchiveBases.has(table+'|'+identity))lmSyncArchiveBases.set(table+'|'+identity,lmSyncEngine.clone(row))}return rows;}
+ if(!lmSyncSandbox&&window.lmArchiveClient&&['GET','HEAD'].includes(method)){const cached=await window.lmArchiveClient.query(table,params,method);if(cached!==null)return cached;}
  if(!key)return lmArchiveNetwork(table,params,method,body);
  if(method==='GET'){
   let rows;
@@ -5541,7 +5544,10 @@ const observer=new MutationObserver(()=>{if(el('lmParcelLookup')&&!el('lmParcelL
   if(!cloudReady||!authToken)throw Error('직원 로그인 후 자료를 불러와 주세요.');
   busy=true;const copy=structuredClone(data),archive={startedAt:new Date().toISOString(),tables:{},counts:{}};
   try{
-   for(const [table,key]of tables){let after=null,expected=null;const all=[];const seen=new Set();
+   for(const [table,key]of tables){
+    const snapshot=await window.lmArchiveClient?.read(table);
+    if(snapshot){archive.tables[table]=snapshot.rows;archive.counts[table]=snapshot.rows.length;progress('MYBOX에서 PC 사본 준비 · '+table+' '+snapshot.rows.length.toLocaleString()+'건');continue;}
+    let after=null,expected=null;const all=[];const seen=new Set();
     for(;;){const page=await fetchPage(table,key,after);if(after===null)expected=page.total;for(const row of page.rows){const id=String(row[key]??'');if(!id||seen.has(id))throw Error(table+'의 중복 또는 식별자 오류. 기존 사본을 유지합니다.');seen.add(id);all.push(row)}progress('엑세스·원노트 백업 중 · '+table+' '+all.length.toLocaleString()+(expected===null?'':' / '+expected.toLocaleString())+'건');if(!page.rows.length)break;after=page.rows[page.rows.length-1][key];}
     if(expected===null||all.length!==expected)throw Error(table+' 전체 건수 검증 실패. 기존 사본을 유지합니다.');
     const verification=await fetchPage(table,key,null);if(verification.total!==expected)throw Error('백업 중 '+table+' 건수가 변경됐습니다. 다시 백업해 주세요.');
@@ -5732,4 +5738,4 @@ lmBindAccessAndMandates(document.querySelector('#propertyForm'));
 
 <link rel="stylesheet" href="mybox/style.css?v=20261211c">
 <script src="mybox/model.js?v=20261216-search1"></script>
-<script src="mybox/client.js?v=20261221-directmybox"></script>
+<script src="mybox/client.js?v=20261222-mybox-direct"></script>

@@ -3,7 +3,7 @@ import {sha256} from '../photo-service/image.mjs';
 export const MANAGED_ROOT='/광장지인 공동물건장/물건사진/';
 const MANAGED='_랜드메이커';
 export function objectName(key){
- if(!/^(photos\/[a-f0-9-]+\/(full|thumb)\.jpg|documents\/[a-f0-9-]+\/original\.(xlsx|xls|pdf|docx|doc|pptx|ppt|hwp|hwpx)|backups\/[a-zA-Z0-9_.-]+\.json)$/.test(key))throw Error('managed_key');
+ if(!/^(photos\/[a-f0-9-]+\/(full|thumb)\.jpg|documents\/[a-f0-9-]+\/original\.(xlsx|xls|pdf|docx|doc|pptx|ppt|hwp|hwpx)|backups\/[a-zA-Z0-9_.-]+\.json(?:\.gz)?)$/.test(key))throw Error('managed_key');
  return key.replaceAll('/','--');
 }
 export function storageURL(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||!/(^|\.)(naver\.com|naver\.net|navercorp\.com|ncloud\.com|pstatic\.net)$/.test(u.hostname))throw Error('storage_host');return u.href;}
@@ -39,6 +39,13 @@ export class MyboxStorage{
 
  async bytes(file,parent){const item=await this.api('drive/resources/'+encodeURIComponent(file.resourceId));if(item.type!=='file'||item.parentId!==parent||item.name!==file.name)throw Error('managed_changed');
   const d=await this.api('drive/files/'+encodeURIComponent(file.resourceId)+'/download');const r=await this.fetcher(storageURL(d.downloadUrl),{redirect:'error',signal:AbortSignal.timeout(45000)});if(!r.ok)throw Error('mybox_read_'+r.status);return r;}
+ async downloadTicket(key){
+  const f=await this.find(key);if(!f.file)throw Error('managed_missing');
+  const item=await this.api('drive/resources/'+encodeURIComponent(f.file.resourceId));if(item.type!=='file'||item.parentId!==f.parent||item.name!==f.name)throw Error('managed_changed');
+  const d=await this.api('drive/files/'+encodeURIComponent(f.file.resourceId)+'/download');
+  if(!Number.isFinite(Number(d.expiresIn))||Number(d.expiresIn)<=0||Number(d.expiresIn)>600)throw Error('managed_expiry');
+  return {url:storageURL(d.downloadUrl),expiresIn:Number(d.expiresIn)};
+ }
  async webOpen(key){
   if(!/^documents\//.test(key))throw Error('managed_key');const f=await this.find(key);if(!f.file)throw Error('managed_missing');
   const item=await this.api('drive/resources/'+encodeURIComponent(f.file.resourceId));if(item.type!=='file'||item.parentId!==f.parent||item.name!==f.name)throw Error('managed_changed');

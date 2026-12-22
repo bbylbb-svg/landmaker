@@ -22,7 +22,13 @@ async function linkedFiles(propertyKey,photos){
  const [linked,stored]=await Promise.all([pages('lm_mybox_links','property_key=eq.'+encodeURIComponent(propertyKey)+'&decision=in.(auto,manual)&select=resource_id,lm_mybox_files(*)&order=resource_id.asc'),managedFiles(propertyKey,photos)]);
  const seen=new Set();return [...linked.map(x=>x.lm_mybox_files).filter(f=>f&&(photos?f.root===2:f.root===0||f.root===1)),...stored].filter(f=>!seen.has(f.resource_id)&&seen.add(f.resource_id));
 }
+async function directPhoto(ticket){
+ const url=new URL(ticket.url);if(url.protocol!=='https:'||url.username||url.password||!/(^|\.)(naver\.com|naver\.net|navercorp\.com|ncloud\.com|pstatic\.net)$/.test(url.hostname)||ticket.expiresIn<=0||ticket.expiresIn>600)throw Error('사진 직접 연결 주소 오류');
+ const r=await fetch(url.href,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',redirect:'error'});if(!r.ok)throw Error('MYBOX 사진을 열지 못했습니다.');return r.blob();
+}
 async function photoBlob(f){
+ try{const ticket=f.managed?await managedAPI('photos','direct',{...f.managed,variant:'full',purpose:'view'}):await call({action:'photoTicket',resourceId:f.resource_id});return await directPhoto(ticket);}catch{}
+ // Preserve viewing when a browser or provider temporarily disallows direct CORS delivery.
  if(!f.managed)return call({action:'download',resourceId:f.resource_id},true);
  const ticket=await managedAPI('photos','ticket',{...f.managed,variant:'full',purpose:'view'}),url=new URL(ticket.url);
  if(url.origin!==new URL(window.LM_PHOTO_CONFIG.endpoint).origin)throw Error('사진 서버 주소 오류');

@@ -61,6 +61,7 @@ function kakaoCloud(){
  }
  return {
   async list(table,order,onPage){
+   if(table==='messages'&&window.lmArchiveClient){const snapshot=await window.lmArchiveClient.read('lm_kakao_shared_messages');if(snapshot){const rows=window.LMOfflineQuery.select(snapshot.rows,{order},false);Object.defineProperty(rows,'snapshotCursor',{value:String(snapshot.cursor||0)});onPage?.(rows);return rows;}}
    const rows=[];
    for(let offset=0;;offset+=500){
     const batch=await call(table,'?order='+order+'&limit=500&offset='+offset);
@@ -289,7 +290,7 @@ async function refresh(){
     for(const row of rows)if(row.cloudId&&!common.has(row.cloudId))common.set(row.cloudId,row);rows=[...common.values(),...local.filter((_,i)=>!common.has(keyed[i].id))];applyMarks();draw(null,2);
    }
    const messages=await cloud.list('messages','message->>date.desc,id',batch=>{cloudStatus('공용 대화 불러오는 중 · '+batch.length.toLocaleString()+'건');if(batch.length===500)showMessages(batch);});
-   showMessages(messages);messagesLoaded=true;
+   showMessages(messages);if(messages.snapshotCursor!==undefined)messageCursor=messages.snapshotCursor;messagesLoaded=true;
    // Revisions start at zero so uploads committed during the initial paginated read are replayed safely.
    await refreshDelta();await cacheMessages();cloudStatus('공용 '+rows.length+'건 · 변경사항 자동 반영 중');
   }else rows=local;

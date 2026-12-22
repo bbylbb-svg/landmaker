@@ -64,3 +64,16 @@ test('metadata is removed server-side, invalid photos and excessive dimensions a
   const tooBig=await sharp({create:{width:1921,height:2,channels:3,background:'#aaa'}}).jpeg().toBuffer();assert.throws(()=>cleanJPEG(tooBig),/해상도/);assert.throws(()=>cleanJPEG(new Uint8Array([1,2,3])),/형식/);
  }finally{await s.db.close();}
 });
+
+test('MYBOX direct viewing checks the current property permission and never proxies image bytes',async()=>{
+ const s=await setup();try{
+  const uploaded=await (await s.upload()).json(),assetId=uploaded.assetId||uploaded.asset_id;
+  const list=await s.api('list',{propertyId:'p1'}),id=assetId||list.data.photos[0].asset_id;
+  let tickets=0;s.env.PHOTOS.downloadTicket=async key=>{assert(s.objects.has(key));tickets++;return {url:'https://files.naver.com/short-lived',expiresIn:600};};
+  const before=s.counters.get,r=await s.api('direct',{propertyId:'p1',assetId:id,variant:'full',purpose:'view'});
+  assert.equal(r.response.status,200);assert.equal(r.data.direct,true);assert.equal(tickets,1);assert.equal(s.counters.get,before);
+  assert.equal((await s.api('direct',{propertyId:'p1',assetId:id,variant:'full',purpose:'download'})).response.status,400);
+  assert.notEqual((await s.api('direct',{propertyId:'other',assetId:id,variant:'full',purpose:'view'})).response.status,200);
+  assert.equal((await s.api('direct',{propertyId:'p1',assetId:id,variant:'full',purpose:'view'},'outsider')).response.status,401);assert.equal(tickets,1);
+ }finally{await s.db.close();}
+});

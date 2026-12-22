@@ -71,7 +71,12 @@ export function createHandler(storeFactory=env=>new SupabaseStore(env)){
    if(path!=='/api')fail(404,'요청 경로 오류');
    let payload;try{payload=JSON.parse(new TextDecoder().decode(await limitedBody(req,32*1024)));}catch(e){if(e instanceof Failure)throw e;fail(400,'요청 형식 오류');}
    const {action,...args}=payload||{};
-   if(!['list','update','reorder','link','unlink','restore','usage','covers','ticket'].includes(action))fail(400,'지원하지 않는 사진 작업입니다.');
+   if(!['list','update','reorder','link','unlink','restore','usage','covers','ticket','direct'].includes(action))fail(400,'지원하지 않는 사진 작업입니다.');
+   if(action==='direct'){
+    if(!['full','thumb'].includes(args.variant)||args.purpose!=='view'||typeof env.PHOTOS.downloadTicket!=='function')fail(400,'사진 요청 오류');
+    const photo=await store.call(uid,'media',args);
+    return json({...await env.PHOTOS.downloadTicket(args.variant==='thumb'?photo.thumb_key:photo.object_key),direct:true});
+   }
    if(action==='ticket'){
     if(!['full','thumb'].includes(args.variant)||!['view','download'].includes(args.purpose))fail(400,'사진 요청 오류');
     await store.call(uid,'checkMedia',args);

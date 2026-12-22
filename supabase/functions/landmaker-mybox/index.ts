@@ -58,7 +58,7 @@ Deno.serve(async req=>{
    if(typeof body.resourceId!=='string'||typeof body.propertyKey!=='string'||!['manual','rejected'].includes(body.decision)||!Number.isInteger(body.version))return reply({error:'invalid_link'},400);
    const result=await db('rpc/lm_mybox_set_link',{p_resource:body.resourceId,p_property:body.propertyKey,p_decision:body.decision,p_version:body.version,p_user:user.id});return reply(result,result.ok?200:409);
   }
-  if(!['download','webOpen'].includes(body.action)||typeof body.resourceId!=='string')return reply({error:'action'},400);
+  if(!['download','webOpen','photoTicket'].includes(body.action)||typeof body.resourceId!=='string')return reply({error:'action'},400);
   const rows=await db('lm_mybox_files?resource_id=eq.'+encodeURIComponent(body.resourceId)+'&missing=eq.false&limit=1',undefined,'GET');const f=rows[0];if(!f)return reply({error:'file_not_found'},404);
   // Revalidate current metadata and ancestry before retrieving any file bytes.
   let item=await mybox('drive/resources/'+encodeURIComponent(f.resource_id));if(item.type!=='file'||item.name!==f.name||item.parentId!==f.parent_id)return reply({error:'file_changed_wait_for_sync'},409);
@@ -71,6 +71,10 @@ Deno.serve(async req=>{
    return reply({url:url.href,name:item.name,size:item.size??f.size,webEditable:Number(item.size??f.size)>0&&Number(item.size??f.size)<60*1024*1024});
   }
   const d=await mybox('drive/files/'+encodeURIComponent(f.resource_id)+'/download');const url=new URL(d.downloadUrl);if(url.protocol!=='https:'||!/(^|\.)(naver\.com|naver\.net|navercorp\.com|ncloud\.com|pstatic\.net)$/.test(url.hostname))return reply({error:'unsupported_download_host'},502);
+  if(body.action==='photoTicket'){
+   if(f.root!==2||!(/\.(jpe?g|png|webp|gif)$/i.test(f.name))||!Number.isFinite(Number(d.expiresIn))||Number(d.expiresIn)<=0||Number(d.expiresIn)>600)return reply({error:'photo_ticket'},400);
+   return reply({url:url.href,expiresIn:Number(d.expiresIn),direct:true});
+  }
   const bytes=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});if(!bytes.ok)return reply({error:'download_failed'},502);
   const image=/\.(jpe?g|png|webp|gif)$/i.test(f.name);return new Response(bytes.body,{headers:{...cors,'Content-Type':image?(bytes.headers.get('Content-Type')||'application/octet-stream'):'application/octet-stream','X-Content-Type-Options':'nosniff','Content-Disposition':(image?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(f.name)}});
  }catch{return reply({error:'request_failed'},502);}

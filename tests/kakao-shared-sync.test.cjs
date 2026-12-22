@@ -8,7 +8,7 @@ async function device(user,server){
  const timers=[];w.setInterval=(fn,ms)=>{timers.push({fn,ms});return timers.length};w.clearInterval=()=>{};
  const calls={full:0,changes:0};
  const cloud={async list(table,order,onPage){
-  if(table==='messages'){calls.full++;const data=[...server.messages.values()];if(server.deferFull)await server.deferFull;onPage?.(data);return data;}
+  if(table==='messages'){calls.full++;const data=[...(server.snapshot||server.messages).values()];if(server.snapshot)Object.defineProperty(data,'snapshotCursor',{value:String(server.snapshotCursor)});if(server.deferFull)await server.deferFull;onPage?.(data);return data;}
   if(table==='marks')return [...server.marks.values()];
   if(table==='memos')return [...server.memos.values()];
   if(table==='bookmarks')return [...(server.bookmarks.get(user)||new Map()).values()];
@@ -67,4 +67,9 @@ test('upload on one PC reaches another even while its full history is stalled',a
 test('failed upload retries without waiting for full history',async()=>{
  const s=server();let release;s.deferFull=new Promise(r=>release=r);s.failMessages=true;const a=await device('이보배',s);
  try{const text='업무방 님과 카카오톡 대화\n--------------- 2026년 12월 17일 목요일 ---------------\n[이보배] [오전 10:01] 연결 복구 후 공유할 대화';await a.host.querySelector('[data-kakao-file]').onchange({target:{files:[{name:'KakaoTalk.txt',text:async()=>text}]}});assert.match(a.host.querySelector('[data-kakao-receipt]').textContent,/공용 저장 대기/);assert.equal(s.messages.size,2);s.failMessages=false;await a.tick(20000);assert.equal(s.messages.size,3);assert([...s.messages.values()].some(x=>x.message.text==='연결 복구 후 공유할 대화'));}finally{release();delete s.deferFull;await flush();a.close()}
+});
+
+test('a daily MYBOX snapshot receives newer messages through the existing revision delta',async()=>{
+ const s=server();s.snapshot=new Map(s.messages);s.snapshotCursor=100;s.revision=101;s.messages.set('new',{id:'new',revision:101,message:{room:'업무방',date:'2026-12-22',time:'오전 9:00',author:'직원',text:'압축 사본 이후의 새 대화'}});const d=await device('이보배',s);
+ try{await d.tick(20000);assert.match(d.host.textContent,/압축 사본 이후의 새 대화/);assert.equal(d.calls.full,1);assert(d.calls.changes>0);}finally{d.close();}
 });

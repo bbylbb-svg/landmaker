@@ -4,6 +4,7 @@ on:
     paths:
       - 'index.html'
       - 'transfer/**'
+      - 'archive-transfer/**'
       - 'mybox/**'
       - 'sync-v1/**'
       - '.github/workflows/low-egress-check.yml'
@@ -20,4 +21,4 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix mybox --no-audit --no-fund
       - run: npm test --prefix mybox
-      - run: NODE_PATH=mybox/node_modules node --test transfer/transfer.test.cjs sync-v1/sync-engine.test.cjs
+      - run: NODE_PATH=mybox/node_modules node --test archive-transfer/*.test.* transfer/transfer.test.cjs sync-v1/sync-engine.test.cjs
