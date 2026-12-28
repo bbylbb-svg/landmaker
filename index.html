@@ -3314,6 +3314,12 @@ function lmMatchTargetSearch(item,query,byCustomer=true){
  return fields.some(v=>norm(v).includes(q))||(byCustomer&&digits.length>=2&&/^[\d\s()+.-]+$/.test(query)&&[item.phone,item.mobile,item.tel,...(item.contacts||[]).flatMap(c=>[c.phone,c.mobile])].some(v=>String(v??'').replace(/\D/g,'').includes(digits)));
 }
 
+function lmKakaoAuthorStaff(author){
+ const name=String(author||'').normalize('NFC').replace(/\s+/g,'');
+ const matches=STAFF.filter(staff=>name.includes(staff)||staff==='윤혜성'&&name.includes('윤부장'));
+ return matches.length===1?matches[0]:'';
+}
+
 function lmOpenKakaoRecord(message,scope){
  const existing=db.records.find(record=>record.kakaoMessageId===message.id&&record.kakaoScope===scope);
  const host=lmShowRecordPopup('카톡 글 · 고객·매물 연결');
@@ -3326,7 +3332,7 @@ function lmOpenKakaoRecord(message,scope){
  <label>주소로 매물 검색<input type="search" data-search="propertyId" placeholder="주소 · 지번 · 매물명" autocomplete="off"></label>
  <label>연결할 매물<select name="propertyId"></select></label>
  <button type="button" class="alt" data-kakao-new-property>+ 신규 매물 등록</button>
- <label>담당직원<select name="staff"><option value="">선택 안 함</option>${staffOptions(existing?existing.staff:scope)}</select></label>
+ <label>담당직원<select name="staff"><option value="">선택 안 함</option>${staffOptions(existing?existing.staff:lmKakaoAuthorStaff(message.author))}</select></label>
  <label>기록일<input name="date" type="date" required></label>
  <label>연결할 내용<textarea name="content" rows="7" required></textarea></label>
  <div class="row"><button type="submit">연결 저장</button><button type="button" class="alt" data-kakao-schedule>일정 등록</button><button type="button" class="alt" data-kakao-todo>할 일 등록</button></div><p role="status"></p>
