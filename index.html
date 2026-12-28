@@ -3307,10 +3307,10 @@ function matchPair(c,p,kind){const checks=[],unknown=[],fail=[];const test=(name
  if(c.vehicle){if(p.vehicle)test('진입차량',String(p.vehicle).includes(String(c.vehicle).trim()));else unknownField('진입차량')}
  return {checks,unknown,fail,score:checks.length?Math.round(100*(checks.length-fail.length)/checks.length):null,ok:fail.length===0};}
 function lmMatchTargetSearch(item,query,byCustomer=true){
- const norm=v=>String(v??'').toLocaleLowerCase('ko').replace(/\s+/g,'');
+ const norm=v=>String(v??'').normalize('NFC').toLocaleLowerCase('ko').replace(/\s+/g,'');
  const q=norm(query);if(!q)return true;
  const digits=String(query).replace(/\D/g,'');
- const fields=byCustomer?[item.name,item.phone,item.mobile,item.tel,item.personCode,...(item.contacts||[]).flatMap(c=>[c.name,c.phone,c.mobile,c.companyPhone])]:[item.title,...(item.parcels||[]).map(formatLot)];
+ const fields=byCustomer?[item.name,item.companyName,item.phone,item.mobile,item.tel,item.personCode,...(item.contacts||[]).flatMap(c=>[c.name,c.companyName,c.phone,c.mobile,c.companyPhone])]:[item.title,...(item.parcels||[]).map(formatLot)];
  return fields.some(v=>norm(v).includes(q))||(byCustomer&&digits.length>=2&&/^[\d\s()+.-]+$/.test(query)&&[item.phone,item.mobile,item.tel,...(item.contacts||[]).flatMap(c=>[c.phone,c.mobile])].some(v=>String(v??'').replace(/\D/g,'').includes(digits)));
 }
 
@@ -3326,7 +3326,7 @@ function lmOpenKakaoRecord(message,scope){
  host.innerHTML=`<p class="muted">${esc([message.room,message.author,message.date,message.time].filter(Boolean).join(' · '))}</p>
  <details><summary>카톡 원문</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(message.text)}</p></details>
  <form data-kakao-link-form>
- <label>휴대폰번호로 고객 검색<input type="search" data-search="customerId" placeholder="휴대폰번호 또는 고객명" autocomplete="off"></label>
+ <label>이름·업체명·전화번호로 고객 검색<input type="search" data-search="customerId" placeholder="고객명 · 업체명 · 연락처 이름 · 전화번호" autocomplete="off"></label>
  <label>연결할 고객<select name="customerId"></select></label>
  <button type="button" class="alt" data-kakao-new-customer aria-expanded="false">+ 신규 고객 등록</button>
  <label>주소로 매물 검색<input type="search" data-search="propertyId" placeholder="주소 · 지번 · 매물명" autocomplete="off"></label>
@@ -3361,7 +3361,7 @@ function lmOpenKakaoRecord(message,scope){
      if(current&&!options.includes(current))options.unshift(current);
      select.replaceChildren(new Option('선택 안 함',''));
      for(const item of options){
-       const label=isCustomer?[item.name,item.phone||item.mobile||item.tel,item.personCode]:[item.title,...propertyFields(item)];
+       const label=isCustomer?[item.name,item.companyName,item.phone||item.mobile||item.tel,item.personCode]:[item.title,...propertyFields(item)];
        select.add(new Option(label.filter(Boolean).join(' · ')||'이름 미입력',item.id));
      }
      select.value=current?String(current.id):'';
