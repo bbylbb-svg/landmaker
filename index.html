@@ -1599,7 +1599,7 @@ function homeView(){
 
 }
 // 통합 인물코드: 동일인 자동 병합 금지, 직원이 기존 코드를 선택한 경우에만 연결.
-function peopleIndex(){const m=new Map();const add=(x,kind,where)=>{if(!x||!x.personCode)return;const code=x.personCode;let a=m.get(code);if(!a){a={code,names:new Set(),phones:new Set(),births:new Set(),addresses:new Set(),addressLabels:new Set(),places:new Set(),kinds:new Set()};m.set(code,a)}if(x.name)a.names.add(String(x.name).trim());if(x.phone)a.phones.add(String(x.phone).replace(/\D/g,''));if(x.birth)a.births.add(String(x.birth).replace(/\D/g,''));if(x.address){a.addresses.add(String(x.address).replace(/\s/g,''));a.addressLabels.add(String(x.address).trim())}if(where)a.places.add(where);a.kinds.add(kind)};db.customers.forEach(c=>add(c,'고객',''));db.properties.forEach(p=>{const place=(p.parcels||[]).map(formatLot).filter(Boolean).join(', ');[...(p.landOwners||[]),...(p.buildingOwners||[])].forEach(o=>add(o,'소유주',place))});db.properties.forEach(p=>lmOwnerEvents(p).forEach(e=>[e.before,e.after].forEach(o=>add(o,'소유주 이력',p.title||''))));return [...m.values()]}
+function peopleIndex(){const m=new Map();const add=(x,kind,where)=>{if(!x||!x.personCode)return;const code=x.personCode;let a=m.get(code);if(!a){a={code,names:new Set(),phones:new Set(),births:new Set(),addresses:new Set(),addressLabels:new Set(),places:new Set(),kinds:new Set()};m.set(code,a)}if(x.name)a.names.add(String(x.name).trim());if(x.phone)a.phones.add(String(x.phone).replace(/\D/g,''));if(x.birth)a.births.add(String(x.birth).replace(/\D/g,''));if(x.address){a.addresses.add(String(x.address).replace(/\s/g,''));a.addressLabels.add(String(x.address).trim())}if(where)a.places.add(where);a.kinds.add(kind)};db.customers.forEach(c=>{add(c,'고객','');(c.contacts||[]).forEach(p=>add(p,'고객 관계자',''))});db.properties.forEach(p=>{const place=(p.parcels||[]).map(formatLot).filter(Boolean).join(', ');[...(p.landOwners||[]),...(p.buildingOwners||[])].forEach(o=>add(o,'소유주',place))});db.properties.forEach(p=>lmOwnerEvents(p).forEach(e=>[e.before,e.after].forEach(o=>add(o,'소유주 이력',p.title||''))));return [...m.values()]}
 function newPersonCode(){return 'P-'+crypto.randomUUID()}
 function candidatePeople(name,phone,birth,address,exclude=''){const n=(name||'').trim(),ph=(phone||'').replace(/\D/g,''),b=(birth||'').replace(/\D/g,''),a=(address||'').replace(/\s/g,'');return peopleIndex().filter(x=>x.code!==exclude&&n&&x.names.has(n)).map(x=>{const reasons=[];if(ph.length>=8&&x.phones.has(ph))reasons.push('연락처 일치');if(b.length>=8&&x.births.has(b))reasons.push('생년월일 일치');if(a.length>=6&&x.addresses.has(a))reasons.push('소유주 주소 일치');return {...x,reasons}}).filter(x=>x.reasons.length).sort((a,b)=>b.reasons.length-a.reasons.length)}
 function personCandidateHtml(code,name,phone,birth,address){const candidates=candidatePeople(name,phone,birth,address,code);return candidates.length?'<div class="muted">동일인 후보 (자동 연결되지 않음): '+candidates.map(x=>esc(x.code)+' · '+esc(x.reasons.join('/'))+' · 연결 필지 '+esc([...x.places].join('; ')||'없음')).join(' | ')+'</div>':'<div class="muted">확인 가능한 동일인 후보 없음. 이름만 같으면 자동 연결하지 않습니다.</div>'}
@@ -2068,7 +2068,7 @@ function lmPropertyBriefingRows(propertyId){
  return (db.records||[]).filter(record=>lmConsultPropertyIds(record).includes(key)).map(record=>{
   const briefing=(Array.isArray(record.propertyBriefings)?record.propertyBriefings:[]).find(item=>String(item.propertyId)===key);
   const customer=(db.customers||[]).find(item=>String(item.id)===String(record.customerId||''));
-  const contact=(customer?.contacts||[]).find(item=>String(item.id)===String(record.contactId||''));
+  const contact=lmCustomerPeople(customer).find(item=>String(item.id)===String(record.contactId||''));
   return {recordId:String(record.id),customerId:customer?.id||'',customerName:customer?.name||record.customerName||'고객 정보 확인 필요',contactName:contact?.name||record.contactName||'',date:String(record.date||''),createdAt:String(record.createdAt||''),amount:briefing?.amount??'',reaction:briefing?.reaction??'',staff:record.staff||'',briefed:briefing?.briefed===true,visited:briefing?.visited===true};
  }).sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt)||b.recordId.localeCompare(a.recordId));
 }
@@ -2161,14 +2161,29 @@ function lmBindConsultPropertyPicker(form,record={}){
  renderSelected();search();
  return ()=>({propertyIds:[...ids],propertyId:[...ids][0]||'',propertyBriefings:[...ids].map(id=>{const item=entry(id);return {...item,amount:String(item.amount??'').trim(),reaction:String(item.reaction??'').trim()};})});
 }
+function lmCustomerPeople(c){
+ const contacts=Array.isArray(c?.contacts)?c.contacts:[];
+ return c?[{...c.primaryContact,id:c.primaryContact?.id||'main:'+c.id,name:c.name,phone:c.phone,mobile:c.mobile,tel:c.tel,personCode:c.personCode,address:c.address,birth:c.birth,main:true},...contacts]:[];
+}
+function lmCustomerPersonCodes(c){return [c?.personCode,...(c?.contacts||[]).map(p=>p.personCode)].filter(Boolean)}
+function lmPromoteCustomerContact(c,contactId,makeId=()=>id(),makeCode=()=>newPersonCode(),at=new Date().toISOString(),actor=''){
+ const selected=(c.contacts||[]).find(p=>p.id===contactId);
+ if(!selected||!String(selected.name||'').trim())return null;
+ const previous={...(c.primaryContact||{}),id:c.primaryContact?.id||(c.id?'main:'+c.id:makeId()),name:c.name||'',phone:c.phone||'',role:c.primaryContact?.role||'기존 메인 고객',personCode:c.personCode||'',address:c.address||'',birth:c.birth||'',mobile:c.mobile||'',tel:c.tel||''};
+ const next={...c,contacts:(c.contacts||[]).map(p=>p.id===contactId?previous:p),
+ primaryContact:{...selected},name:selected.name,phone:selected.phone||selected.mobile||selected.tel||'',personCode:selected.personCode||makeCode(),address:selected.address||'',birth:selected.birth||'',mobile:selected.mobile||'',tel:selected.tel||'',
+ primaryContactHistory:[...(c.primaryContactHistory||[]),{at,actor,from:previous.name,to:selected.name}]};
+ return next;
+}
 function openCustomer(k){
  const c=get('customers',k);if(!c)return;
  document.body.classList.add('lm-customer-modal-open');
  const r=db.records.filter(x=>x.customerId===k).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.createdAt||'').localeCompare(a.createdAt||''));
  const contacts=Array.isArray(c.contacts)?c.contacts:[];
- const contactOptions=(selected='')=>'<option value="">미지정 / 회사 공통</option>'+contacts.map(p=>`<option value="${esc(p.id)}" ${p.id===selected?'selected':''}>${esc(p.name)}${p.role?' ('+esc(p.role)+')':''}</option>`).join('');
- const contactLabel=rec=>{const p=contacts.find(p=>p.id===rec.contactId);return p?`${p.name}${p.role?' ('+p.role+')':''}`:(rec.contactName||'미지정 / 회사 공통')};
- const related=db.properties.filter(p=>lmPropertyCustomerIds(p).includes(k)||[...(p.landOwners||[]),...(p.buildingOwners||[])].some(o=>o.customerId===k||(c.personCode&&o.personCode===c.personCode)));
+ const people=lmCustomerPeople(c);
+ const contactOptions=(selected='')=>'<option value="">미지정 / 회사 공통</option>'+people.map(p=>`<option value="${esc(p.id)}" ${p.id===selected?'selected':''}>${esc(p.name)}${p.main?' (메인 고객)':p.role?' ('+esc(p.role)+')':''}</option>`).join('');
+ const contactLabel=rec=>{const p=people.find(p=>p.id===rec.contactId);return p?`${p.name}${p.role?' ('+p.role+')':''}`:(rec.contactName||'미지정 / 회사 공통')};
+ const related=db.properties.filter(p=>lmPropertyCustomerIds(p).includes(k)||[...(p.landOwners||[]),...(p.buildingOwners||[])].some(o=>o.customerId===k||(o.personCode&&lmCustomerPersonCodes(c).includes(o.personCode))));
  const detail=$('#detail');
  const oldMode=detail.classList.contains('customer-detail-full')?'full':detail.classList.contains('customer-detail-wide')?'wide':'normal';
  detail.innerHTML=`<div class="sidehead"><h2>${esc(c.name)} · ${esc(c.personCode||'인물코드 미지정')} · 고객상세</h2><div class="row"><button type="button" class="alt" id="detailWide">넓게 보기</button><button type="button" class="alt" id="detailFull">전체화면</button><button type="button" class="alt" id="closeDetail">닫기</button></div></div>
@@ -2178,8 +2193,8 @@ function openCustomer(k){
  <p>${esc(c.category)} · 면적 ${esc(c.area)} · 금액 ${esc(customerBudgetSummary(c))} · 입주 ${esc(c.moveIn)} · 차량 ${esc(c.vehicle)} · 업종 ${esc(c.industry)}</p>
  ${c.personCode?`<p><button type="button" class="alt" data-owner-person-code="${esc(c.personCode)}" onclick="lmOpenOwnerByCode(this.dataset.ownerPersonCode)">현재·과거 소유 및 변경이력</button></p>`:''}<h3>상세내용</h3><div class="rich-read">${c.noteRich?cleanRichHtml(c.noteRich):esc(c.note)}</div>
  <div class="contact-title"><h3>회사 관계자 · 담당자 목록</h3><button type="button" id="addCustomerContact">+ 관계자 추가</button></div>
- <p class="muted">대표·직원 등 여러 명을 등록하고 상담 상대방을 선택할 수 있습니다.</p>
- <div id="customerContactList">${contacts.map(p=>`<div class="customer-contact-card"><b>${esc(p.name)}</b> ${p.role?`<span class="contact-chip">${esc(p.role)}</span>`:''} <span>${esc(p.phone)}</span> ${p.memo?`<p>${esc(p.memo)}</p>`:''}<div class="consult-actions"><button type="button" class="alt" data-contact-edit="${esc(p.id)}">수정</button><button type="button" class="danger" data-contact-delete="${esc(p.id)}">삭제</button></div></div>`).join('')||'<p class="muted">등록된 관계자가 없습니다.</p>'}</div>
+ <p class="muted">메인 고객만 교체하며 기존 고객 ID, 상담 및 매물 연결은 유지합니다.</p><div class="customer-contact-card"><b>${esc(c.name)}</b> <span class="contact-chip">메인 고객</span> ${esc(c.phone)}${c.primaryContact?.role?` · ${esc(c.primaryContact.role)}`:''}${c.primaryContact?.memo?`<p>${esc(c.primaryContact.memo)}</p>`:''}</div>${(c.primaryContactHistory||[]).length?`<details><summary>메인 고객 변경 이력</summary>${c.primaryContactHistory.map(h=>`<p>${esc(h.at?.slice(0,10))} · ${esc(h.from)} → ${esc(h.to)} · ${esc(h.actor)}</p>`).join('')}</details>`:''}
+ <div id="customerContactList">${contacts.map(p=>`<div class="customer-contact-card"><b>${esc(p.name)}</b> ${p.role?`<span class="contact-chip">${esc(p.role)}</span>`:''} <span>${esc(p.phone)}</span> ${p.memo?`<p>${esc(p.memo)}</p>`:''}<div class="consult-actions"><button type="button" data-contact-promote="${esc(p.id)}">메인 고객으로 변경</button>${p.personCode?`<button type="button" class="alt" data-owner-person-code="${esc(p.personCode)}" onclick="lmOpenOwnerByCode(this.dataset.ownerPersonCode)">소유 이력</button>`:''}<button type="button" class="alt" data-contact-edit="${esc(p.id)}">수정</button><button type="button" class="danger" data-contact-delete="${esc(p.id)}">삭제</button></div></div>`).join('')||'<p class="muted">등록된 관계자가 없습니다.</p>'}</div>
  <div id="contactEditor"></div>
  <div class="consult-filter-head"><h3>상담·브리핑 이력</h3><div class="consult-filter-controls"><label for="consultStaffFilter">상담 담당직원별 보기</label><select id="consultStaffFilter"><option value="">전체 직원</option>${STAFF.map(st=>`<option value="${esc(st)}">${esc(st)}</option>`).join('')}</select><label for="consultDateSort">날짜 정렬</label><select id="consultDateSort" aria-label="상담 날짜 정렬"><option value="newest">최신순 (기본)</option><option value="oldest">오래된순 (역순)</option></select><span id="consultFilterCount" class="muted">전체 ${r.length}건</span></div></div>
  <div id="consultRecordList">
@@ -2234,6 +2249,18 @@ function openCustomer(k){
  };
  detail.querySelector('#addCustomerContact').onclick=()=>editContact();
  detail.querySelectorAll('[data-contact-edit]').forEach(btn=>btn.onclick=()=>editContact(contacts.find(p=>p.id===btn.dataset.contactEdit)));
+ detail.querySelectorAll('[data-contact-promote]').forEach(btn=>btn.onclick=async()=>{
+   const current=get('customers',k),person=current?.contacts?.find(p=>p.id===btn.dataset.contactPromote);
+   if(!person)return;
+   if((!authToken||!cloudReady)&&!window.lmOfflineEditing){alert('공동저장 로그인 후 변경할 수 있습니다.');return}
+   if(!confirm(person.name+'을 메인 고객으로 변경할까요?\n'+current.name+'은 관계자로 이동하고 기존 상담·매물·소유 이력은 유지됩니다.'))return;
+   const next=lmPromoteCustomerContact(current,person.id,()=>id(),()=>newPersonCode(),new Date().toISOString(),lmLoggedInStaff||'');
+   if(!next)return;
+   db.customers=db.customers.map(x=>x.id===k?next:x);
+   if(!save(null,{keepView:true})){db.customers=db.customers.map(x=>x.id===k?current:x);return}
+   try{await lmSyncSerial}catch(e){showSaveStatus('메인 고객 변경 PC 저장 실패: '+e.message,true);return}
+   render();openCustomer(k);
+ });
  detail.querySelectorAll('[data-contact-delete]').forEach(btn=>btn.onclick=()=>{
    const contactId=btn.dataset.contactDelete,p=contacts.find(x=>x.id===contactId);if(!p)return;
    const count=db.records.filter(r=>r.customerId===k&&r.contactId===contactId).length;
@@ -2454,7 +2481,7 @@ function lmSyncSaleOwnerCustomers(p){
  for(const o of [...(p.landOwners||[]),...(p.buildingOwners||[])]){
   if(!String(o.name||'').trim())continue;
   if(!o.personCode||o.personCode==='__NEW__')o.personCode=newPersonCode();
-  const matches=db.customers.filter(c=>c.personCode===o.personCode);
+  const matches=db.customers.filter(c=>lmCustomerPersonCodes(c).includes(o.personCode));
   // Ambiguous pre-existing codes require the user to choose; never merge customer records.
   if(matches.length>1){delete o.customerId;continue;}
   let c=matches[0];
@@ -2509,10 +2536,10 @@ lmOwnerDirectory=function(){
 };
 function lmOpenOwnerTimeline(o){
  const host=lmShowRecordPopup('소유주 · 현재/과거 소유 및 변경이력');host.innerHTML='<h2>'+esc(o.name)+'</h2><p>'+esc(o.code)+' · '+esc(o.phone)+'</p><h3>현재 소유</h3>'+([...o.currentProperties.values()].map(p=>'<p>'+esc(p.title)+' · '+esc([...(p.landOwners||[]),...(p.buildingOwners||[])].filter(x=>x.personCode===o.code).map(x=>x.scope?.join(', ')||(x.scopeMode==='all'?'전체 대상':'대상 미지정')).join(' / '))+' <button type="button" class="alt" data-owner-open="'+esc(p.id)+'">매물 열기</button></p>').join('')||'<p>현재 연결된 소유 없음</p>')+'<h3>과거 소유 · 변경이력</h3>'+o.history.map(h=>'<h4>'+esc(h.property.title)+'</h4>'+lmOwnerHistoryHtml([h.event])).join('');
- const ownerCustomers=db.customers.filter(c=>o.code&&c.personCode===o.code);
+ const ownerCustomers=db.customers.filter(c=>o.code&&lmCustomerPersonCodes(c).includes(o.code));
  if(ownerCustomers.length){const bar=document.createElement('div');bar.className='row';for(const c of ownerCustomers){const b=document.createElement('button');b.type='button';b.textContent=ownerCustomers.length>1?'고객 선택 · '+c.name+' · '+(c.phone||c.id):'고객 상세 · 상담 입력';b.onclick=()=>openCustomer(c.id);bar.appendChild(b);}host.prepend(bar);}
  else if(o.code){const b=document.createElement('button');b.type='button';b.textContent='소유주를 고객으로 연결 · 상담 입력';b.onclick=()=>{if((!authToken||!cloudReady)&&!window.lmOfflineEditing){alert('직원 로그인과 공동저장 연결이 필요합니다.');return;}const ids=lmSyncSaleOwnerCustomers({type:'매매',landOwners:[{name:o.name,personCode:o.code,phone:o.phone,address:o.address}],staff:typeof authStaffName==='undefined'?'':authStaffName});if(ids.length&&save())openCustomer(ids[0]);};host.prepend(b);}
- const customerIds=new Set(db.customers.filter(c=>c.personCode&&c.personCode===o.code).map(c=>c.id));const records=db.records.filter(r=>customerIds.has(r.customerId)||r.personCode===o.code);
+ const customerIds=new Set(db.customers.filter(c=>o.code&&lmCustomerPersonCodes(c).includes(o.code)).map(c=>c.id));const records=db.records.filter(r=>customerIds.has(r.customerId)||r.personCode===o.code);
  host.insertAdjacentHTML('beforeend','<h3>인물코드로 연결된 상담</h3>'+(records.map(r=>'<p>'+esc(r.date)+' · '+esc(r.content)+'</p>').join('')||'<p>연결된 상담 없음</p>'));host.querySelectorAll('[data-owner-open]').forEach(b=>b.onclick=()=>openPropertyEditModal(b.dataset.ownerOpen));
 }
 
@@ -2801,7 +2828,7 @@ $('#pReset').onclick=()=>{filterIds.forEach(x=>$('#'+x).value='');['saleRange','
 // 로그인 중 메모리 캐시: 화면을 오갈 때 Access 원본을 다시 내려받지 않습니다.
 const lmPropertyMemory={rows:[],fields:[],finished:false,promise:null,error:''};
 let lmNewPropertyCache=[];
-function lmPropertyColumnWidth(key,value){const defaults={'__lm_location__':64,'원본구분':110,'원본번호':120,'지역':150,'내용':360,'매물명':220,'지주이름':140,'지주휴대폰':155};const n=Number(value);return Math.max(56,Math.min(1200,Number.isFinite(n)&&n>0?n:defaults[key]||95))}
+function lmPropertyColumnWidth(key,value){const defaults={'__lm_select__':56,'__lm_location__':64,'원본구분':110,'원본번호':120,'지역':150,'내용':360,'매물명':220,'지주이름':140,'지주휴대폰':155};const n=Number(value);return Math.max(56,Math.min(1200,Number.isFinite(n)&&n>0?n:defaults[key]||95))}
 function lmEnablePropertyColumns(table,keys){
  if(!table)return;
  table.classList.add('lm-adjustable-table');
@@ -2872,12 +2899,59 @@ function propertyListView(listMode='all'){
  document.body.classList.remove('lm-sheet-detail-open');$('#view').innerHTML=`<div class="panel"><h2>매물목록 · 엑셀형</h2><p class="muted">매물 한 건이 한 줄로 표시됩니다. 제목을 누르면 정렬되고, 행을 누르면 오른쪽에 상세정보가 고정되어 열립니다. 기존 매물과 동일한 데이터를 조회하며 별도로 중복 저장하지 않습니다.</p><div class="row"><input id="sheetSearch" placeholder="지번 · 지목 · 건물종류 · 정화조(직관) · 고객 검색" style="min-width:320px"><select id="sheetDong"><option value="">전체 행정동</option></select><select id="sheetType"><option value="">전체 거래유형</option><option>매매</option><option>임대</option><option>매매·임대</option></select><select id="sheetStaff"><option value="">전체 담당자</option>${STAFF.map(x=>`<option>${esc(x)}</option>`).join('')}</select><button type="button" class="alt" id="sheetExport">현재 목록 CSV 다운로드</button><button type="button" id="sheetNew">새 매물 등록</button></div><p class="muted" id="sheetCount"></p><div class="row" id="sheetPager" style="align-items:center;gap:10px"><button type="button" class="alt" id="sheetPrev">이전 100건</button><span id="sheetPageInfo"></span><button type="button" class="alt" id="sheetNext">다음 100건</button></div><div class="lm-sheet-wrap"><table class="lm-sheet" id="sheetTable"><colgroup>${["number",...cols.map(x=>x[0])].map(k=>`<col data-col="${k}">`).join('')}</colgroup><thead><tr><th>번호<span class="lm-col-resize" data-resize="number" title="드래그하여 열 너비 변경"></span></th>${cols.map(([k,v])=>`<th data-sort="${k}" title="클릭하여 정렬">${v} ↕<span class="lm-col-resize" data-resize="${k}" title="드래그하여 열 너비 변경"></span></th>`).join('')}</tr></thead><tbody id="sheetBody"></tbody></table></div></div>`;
  // v11.4: Access 원본 필드 그대로, 컬럼별 다중 필터 및 자동 연속 조회.
  const rawPanel=document.createElement('div');rawPanel.className='panel';rawPanel.id='lmRawProperties';
- rawPanel.innerHTML=`<h2>${listMode==='sale'?'매매 진행중':listMode==='lease'?'임대 진행중':'전체매물'} · 엑셀형 목록</h2><p class="muted">기존 Access, 신규매물, 전체매물에서 등록한 매물을 함께 표시합니다. 각 열의 ▼에서 여러 값을 선택하거나 정렬할 수 있습니다. 아래로 내리면 다음 행이 계속 표시됩니다. 원본은 보존하며 수정내용은 별도로 저장합니다. <b>맨 왼쪽 위치 버튼</b>으로 지도를 열고, <b>열 제목 오른쪽 경계</b>를 드래그해 너비를 조절하세요.</p><div class="row"><input id="lmRawQ" placeholder="통합검색 (동·지번·매물명·소유주·내용)" aria-label="통합검색" style="flex:1 1 340px;min-width:200px;max-width:620px"><select id="lmRawOrigin" aria-label="매물 출처 필터"><option value="">전체 출처</option><option value="own">우리 매물</option><option value="external">타사 광고</option><option value="unknown">출처 미확인</option></select><select id="lmRawSource"><option value="">전체 원본</option><option value="기본자료">기본자료</option><option value="기본자료1">기본자료1</option><option value="신규매물">신규매물</option><option value="전체매물등록">전체매물 등록</option><option value="묶음매물">묶음 매물</option></select><button type="button" id="lmRawSearch">검색</button><button type="button" id="lmRawNew">+ 새 매물 등록</button><button type="button" class="alt" id="lmRawReset">필터 초기화</button><button type="button" id="lmRawRefresh">다시 불러오기</button><button type="button" class="alt" id="lmRawWidthReset">열너비 초기화</button></div><p id="lmRawStatus" class="muted" aria-live="polite">원본 조회 준비 중</p><div class="lm-raw-wrap" id="lmRawScroll"><table class="lm-raw-table"><thead id="lmRawHead"></thead><tbody id="lmRawRows"></tbody></table><div id="lmRawSentinel" style="height:8px"></div></div><div id="lmRawFilter" class="lm-raw-filter" hidden></div>`;
+ rawPanel.innerHTML=`<h2>${listMode==='sale'?'매매 진행중':listMode==='lease'?'임대 진행중':'전체매물'} · 엑셀형 목록</h2><p class="muted">기존 Access, 신규매물, 전체매물에서 등록한 매물을 함께 표시합니다. 각 열의 ▼에서 여러 값을 선택하거나 정렬할 수 있습니다. 아래로 내리면 다음 행이 계속 표시됩니다. 원본은 보존하며 수정내용은 별도로 저장합니다. <b>맨 왼쪽 위치 버튼</b>으로 지도를 열고, <b>열 제목 오른쪽 경계</b>를 드래그해 너비를 조절하세요.</p><div class="row"><input id="lmRawQ" placeholder="통합검색 (동·지번·매물명·소유주·내용)" aria-label="통합검색" style="flex:1 1 340px;min-width:200px;max-width:620px"><select id="lmRawOrigin" aria-label="매물 출처 필터"><option value="">전체 출처</option><option value="own">우리 매물</option><option value="external">타사 광고</option><option value="unknown">출처 미확인</option></select><select id="lmRawSource"><option value="">전체 원본</option><option value="기본자료">기본자료</option><option value="기본자료1">기본자료1</option><option value="신규매물">신규매물</option><option value="전체매물등록">전체매물 등록</option><option value="묶음매물">묶음 매물</option></select><button type="button" id="lmRawSearch">검색</button><button type="button" id="lmRawNew">+ 새 매물 등록</button><button type="button" class="alt" id="lmRawReset">필터 초기화</button><button type="button" id="lmRawRefresh">다시 불러오기</button><button type="button" class="alt" id="lmRawWidthReset">열너비 초기화</button></div><div class="row"><button type="button" class="danger" id="lmRawDeleteSelected" disabled>선택 매물 삭제 (0)</button><button type="button" class="alt" id="lmRawClearSelected" disabled>선택 해제</button><span class="muted">전체 선택은 현재 화면에 표시된 매물만 적용됩니다.</span></div><p id="lmRawDeleteStatus" role="status"></p><p id="lmRawStatus" class="muted" aria-live="polite">원본 조회 준비 중</p><div class="lm-raw-wrap" id="lmRawScroll"><table class="lm-raw-table"><thead id="lmRawHead"></thead><tbody id="lmRawRows"></tbody></table><div id="lmRawSentinel" style="height:8px"></div></div><div id="lmRawFilter" class="lm-raw-filter" hidden></div>`;
  $('#view').appendChild(rawPanel);
  // 기존 Access/신규 매물 목록을 우선 보여주고 중복된 빈 목록은 숨깁니다.
  const legacySheet=$('#view').firstElementChild;if(legacySheet&&legacySheet!==rawPanel)legacySheet.style.display='none';
  let rawRows=lmPropertyMemory.rows,rawFields=lmPropertyMemory.fields,rawView=[],rawVisible=0,rawBusy=!!lmPropertyMemory.promise,rawFinished=lmPropertyMemory.finished,rawRun=0,rawSort='',rawDesc=false,rawFilter={},rawSource='',rawError='',rawFilterKey='';
  const rawBatch=1000,rawChunk=100;
+ const selectedProperties=new Set();let rawDeleting=false;
+ const selectionKey=r=>r.lmGroup?'group:'+r.groupId:r.lmRegistered?'registered:'+r.id:r.lmNew?'new:'+r.id:'access:'+r.id;
+ const visibleKeys=()=>[...new Set(rawView.slice(0,rawVisible).map(selectionKey))];
+ function rawSelectionStatus(){
+  if(!rawPanel.isConnected)return;
+  const del=$('#lmRawDeleteSelected'),clear=$('#lmRawClearSelected'),all=$('#lmRawSelectAll'),keys=visibleKeys();
+  del.textContent='선택 매물 삭제 ('+selectedProperties.size+')';del.disabled=rawDeleting||!selectedProperties.size||!lmPropertyEditsReady;clear.disabled=rawDeleting||!selectedProperties.size;
+  if(all){all.checked=keys.length>0&&keys.every(k=>selectedProperties.has(k));all.indeterminate=!all.checked&&keys.some(k=>selectedProperties.has(k));all.disabled=rawDeleting||!keys.length||!lmPropertyEditsReady}
+  $('#lmRawRows').querySelectorAll('[data-raw-select]').forEach(b=>{b.checked=selectedProperties.has(b.dataset.rawSelect);b.disabled=rawDeleting||!lmPropertyEditsReady});
+ }
+ function selectedPropertyRows(){const rows=new Map(rawRows.map(r=>[selectionKey(r),r]));return [...selectedProperties].map(k=>rows.get(k)).filter(Boolean)}
+ function removeRegisteredProperties(ids,groups){
+  db.properties=db.properties.filter(p=>!ids.has(String(p.id)));
+  db.records.forEach(r=>{const prev=lmConsultPropertyIds(r);if(prev.some(k=>ids.has(k))){r.propertyIds=prev.filter(k=>!ids.has(k));r.propertyId=r.propertyIds[0]||'';if(Array.isArray(r.propertyBriefings))r.propertyBriefings=r.propertyBriefings.filter(b=>!ids.has(String(b.propertyId)))}});
+  db.transactions=db.transactions.filter(x=>!ids.has(String(x.propertyId)));
+  db.ownership=db.ownership.filter(x=>!ids.has(String(x.propertyId)));
+  db.propertyGroups=(db.propertyGroups||[]).filter(x=>!groups.has(String(x.id))).map(g=>{const keys=g.parcelKeys||[];const keep=keys.filter(k=>!ids.has(String(k).split('|')[0]));if(keep.length===keys.length)return g;return {...g,parcelKeys:keep,parcelStates:Object.fromEntries(Object.entries(g.parcelStates||{}).filter(([k])=>keep.includes(k)))};});
+ }
+ async function rawDeleteSelected(){
+  if(rawDeleting||!lmPropertyEditsReady)return;
+  if(!authToken||!cloudReady){alert('공동저장 로그인 후 삭제할 수 있습니다.');return}
+  const picked=selectedPropertyRows();if(!picked.length)return;
+  rawDeleting=true;rawSelectionStatus();
+  const status=$('#lmRawDeleteStatus');
+  try{
+   const count=picked.filter(r=>r.lmRegistered).length,groups=picked.filter(r=>r.lmGroup).length;
+   const ok=await askDeletePassword('선택 매물 '+picked.length+'건 삭제','선택 '+picked.length+'건만 삭제합니다.\nAccess·신규 매물은 목록에서 제외하고 원본을 보존합니다.\n등록 매물 '+count+'건은 해당 매물 전체와 거래·소유 기록 및 상담 매물 연결이 삭제됩니다(상담 내용·고객은 유지). 층·호별 행은 같은 매물 전체를 선택합니다.\n묶음 '+groups+'건은 묶음만 삭제하고 개별 원본 필지는 유지합니다. MYBOX 원본은 삭제하지 않습니다.');
+   if(!ok)return;
+   let done=0;const failures=[];const registered=new Set(),groupIds=new Set();
+   for(const r of picked){
+    if(r.lmRegistered){registered.add(String(r.id));continue}if(r.lmGroup){groupIds.add(String(r.groupId));continue}
+    try{
+     if(r.lmNew){await archiveAPI('lm_new_properties',{id:'eq.'+r.id},'PATCH',{original_data:{...r.original_data,__lm_deleted:true}});lmNewPropertyCache=lmNewPropertyCache.map(x=>x.id===r.id?{...x,original_data:{...x.original_data,__lm_deleted:true}}:x)}
+     else{const updated={...r.original_data,__lm_deleted:true};await archiveAPI('lm_access_property_edits',{on_conflict:'source_id'},'POST',{source_id:r.id,source_table:r.source_table,source_row_number:r.source_row_number,edited_data:updated,updated_at:new Date().toISOString()});lmPropertyEdits.set(r.id,updated)}
+     selectedProperties.delete(selectionKey(r));done++;
+    }catch(e){failures.push(String(r.source_table)+' #'+String(r.source_row_number)+': '+e.message)}
+   }
+   if(registered.size||groupIds.size){
+    if(!authToken||!cloudReady){failures.push('등록·묶음 매물: 로그인 연결이 끊겼습니다.')}
+    else{removeRegisteredProperties(registered,groupIds);save(null,{keepView:true});try{await lmSyncSerial;for(const k of registered)selectedProperties.delete('registered:'+k);for(const k of groupIds)selectedProperties.delete('group:'+k);done+=registered.size+groupIds.size}catch(e){failures.push('PC 저장 실패: '+e.message)}}
+   }
+   rawRows=lmCombinedProperties();rawRebuild();
+   status.textContent=done+'건 목록 반영 · 공동서버 저장 상태를 확인하세요.'+(failures.length?' 실패 '+failures.length+'건: '+failures.join(' / '):'');
+  }finally{rawDeleting=false;rawSelectionStatus()}
+ }
+ $('#lmRawDeleteSelected').onclick=()=>void rawDeleteSelected();
+ $('#lmRawClearSelected').onclick=()=>{selectedProperties.clear();rawSelectionStatus()};
  let lmPropertyEdits=new Map(),lmPropertyEditsReady=false;
  const lmMergeProperty=r=>r.lmNew?r:({...r,original_data:{...r.original_data,...(lmPropertyEdits.get(r.id)||{})}});
  const lmLocalPropertyBaseRows=()=>db.properties.map((p,i)=>{const land=p.parcels?.[0]||{},building=p.buildings?.[0]||{},owner=p.landOwners?.[0]||{};return {id:p.id,source_table:'전체매물등록',source_row_number:p.id, lmRegistered:true,original_data:{'매물출처':lmListingOriginLabel(p),'광고중개사':lmListingOriginFields(p).agency,'광고연락처':lmListingOriginFields(p).phone,'광고링크':lmListingOriginFields(p).url,'광고확인일':lmListingOriginFields(p).checked,'구분':p.type||'','처리':p.saleStatus||p.leaseStatus||'','지역':land.dong||p.dong||'','산':land.san?'산':'','번지':land.main||p.main||'','호':land.sub||p.sub||'','물건종류':String(p.propertyKind||'').trim(),'건평':p.buildingPyeong||building.floorPyeong||(building.floorSqm?String(Math.round(Number(building.floorSqm)/3.305785*100)/100):''),'대지평':p.landPyeong||land.pyeong||(land.sqm?String(Math.round(Number(land.sqm)/3.305785*100)/100):''),'지주이름':owner.name||p.ownerName||'','지주휴대폰':owner.phone||p.ownerPhone||'','내용':p.note||p.title||'','매매가':p.salePrice||'','보증금':p.deposit||'','임대료':p.rent||'','동력':p.electricity||'','호이스트':p.hoist||'','차량':p.vehicle||'','앞사람':p.staff||'','입력일자':p.createdAt?.slice(0,10)||'','일련번호':p.id,'매물명':p.title||''}}});
@@ -2945,8 +3019,8 @@ function lmPropertyRegionLabel(value){return typeof value==='string'?value.repla
  };
  const rawText=v=>v===null||v===undefined?'':typeof v==='object'?JSON.stringify(v):String(v);
  const rawFieldOrder=['구분','처리','지역','산','번지','호','물건종류','건평','대지평','지주이름','내용','지주휴대폰','지주연락처','보증금','임대료','매매가','체크','세입자이름','세입자휴대폰','세입자내용','일련번호'];
- function rawColumns(){const grouped=['건평','대지평','매매가','보증금','임대료'];const fields=rawFields.filter(k=>!grouped.includes(k));const first=rawFields.findIndex(k=>grouped.includes(k));const at=first>=0?rawFields.slice(0,first).filter(k=>!grouped.includes(k)).length:Math.max(0,fields.indexOf('물건종류')+1);fields.splice(at,0,...grouped);if(rawRows.some(r=>r.lmUnitOffer)){let at=fields.indexOf('건평');for(const key of ['거래단위','전용(평)','공용(평)','분양(평)'])if(!fields.includes(key))fields.splice(at++,0,key)}if(rawRows.some(r=>r.lmFloorLease||r.lmFloorSale||r.lmUnitOffer)){const pos=Math.max(0,fields.indexOf('건평'));for(const key of ['건물동','층'])if(!fields.includes(key))fields.splice(pos,0,key)}return ['__lm_location__','__lm_photo__','__lm_sheet_files__','매물출처','광고중개사','원본구분',...fields.filter(k=>!['매물출처','광고중개사','출처변경이력'].includes(k)),'원본번호']}
- function rawHead(){if(!rawPanel.isConnected)return;const cols=rawColumns();$('#lmRawHead').innerHTML='<tr>'+cols.map(k=>k==='__lm_location__'?'<th>위치</th>':k==='__lm_photo__'?'<th>사진</th>':k==='__lm_sheet_files__'?'<th style="min-width:70px">매물장</th>':`<th data-property-col="${esc(k)}"><div class="lm-raw-th"><span title="${esc(k==='물건종류'?'종류':k)}">${esc(k==='물건종류'?'종류':k)}</span><button type="button" class="lm-raw-filter-button ${rawFilter[k]?.size?'lm-raw-active':''}" data-filter-key="${esc(k)}" title="${esc(k==='물건종류'?'종류':k)} 필터·정렬">▼</button></div></th>`).join('')+'</tr>';$('#lmRawHead').querySelectorAll('[data-filter-key]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();rawOpenFilter(btn.dataset.filterKey,btn)});lmEnablePropertyColumns(rawPanel.querySelector('.lm-raw-table'),cols)}
+ function rawColumns(){const grouped=['건평','대지평','매매가','보증금','임대료'];const fields=rawFields.filter(k=>!grouped.includes(k));const first=rawFields.findIndex(k=>grouped.includes(k));const at=first>=0?rawFields.slice(0,first).filter(k=>!grouped.includes(k)).length:Math.max(0,fields.indexOf('물건종류')+1);fields.splice(at,0,...grouped);if(rawRows.some(r=>r.lmUnitOffer)){let at=fields.indexOf('건평');for(const key of ['거래단위','전용(평)','공용(평)','분양(평)'])if(!fields.includes(key))fields.splice(at++,0,key)}if(rawRows.some(r=>r.lmFloorLease||r.lmFloorSale||r.lmUnitOffer)){const pos=Math.max(0,fields.indexOf('건평'));for(const key of ['건물동','층'])if(!fields.includes(key))fields.splice(pos,0,key)}return ['__lm_select__','__lm_location__','__lm_photo__','__lm_sheet_files__','매물출처','광고중개사','원본구분',...fields.filter(k=>!['매물출처','광고중개사','출처변경이력'].includes(k)),'원본번호']}
+ function rawHead(){if(!rawPanel.isConnected)return;const cols=rawColumns();$('#lmRawHead').innerHTML='<tr>'+cols.map(k=>k==='__lm_select__'?'<th><input type="checkbox" id="lmRawSelectAll" aria-label="현재 표시된 매물 전체 선택" style="width:auto"></th>':k==='__lm_location__'?'<th>위치</th>':k==='__lm_photo__'?'<th>사진</th>':k==='__lm_sheet_files__'?'<th style="min-width:70px">매물장</th>':`<th data-property-col="${esc(k)}"><div class="lm-raw-th"><span title="${esc(k==='물건종류'?'종류':k)}">${esc(k==='물건종류'?'종류':k)}</span><button type="button" class="lm-raw-filter-button ${rawFilter[k]?.size?'lm-raw-active':''}" data-filter-key="${esc(k)}" title="${esc(k==='물건종류'?'종류':k)} 필터·정렬">▼</button></div></th>`).join('')+'</tr>';$('#lmRawHead').querySelectorAll('[data-filter-key]').forEach(btn=>btn.onclick=e=>{e.stopPropagation();rawOpenFilter(btn.dataset.filterKey,btn)});lmEnablePropertyColumns(rawPanel.querySelector('.lm-raw-table'),cols);$('#lmRawSelectAll').onchange=e=>{for(const k of visibleKeys())e.target.checked?selectedProperties.add(k):selectedProperties.delete(k);rawSelectionStatus()};rawSelectionStatus()}
 
  function lmIsProgressProperty(r,mode){
   const d=r.original_data||{},kind=String(d['구분']||'').replace(/\s+/g,'').trim(),status=String(d['처리']||'').replace(/\s+/g,'').trim();
@@ -2997,7 +3071,7 @@ function lmPropertyRegionLabel(value){return typeof value==='string'?value.repla
  return main===term;
 }
 function rawRebuild(){if(!rawPanel.isConnected)return;const q=$('#lmRawQ').value.trim().toLocaleLowerCase('ko');const source=$('#lmRawSource').value;rawSource=source;rawView=rawRows.filter(r=>(!$('#lmRawOrigin').value||lmListingOrigin(rawOriginItem(r))===$('#lmRawOrigin').value)&&(listMode==='all'||lmIsProgressProperty(r,listMode))&&(!source||r.source_table===source)&&(!q||lmLotSearchMatch(r,q)||[r.source_table,r.source_row_number].some(v=>rawText(v).toLocaleLowerCase('ko').includes(q)))&&Object.entries(rawFilter).every(([k,set])=>!set.size||set.has(rawText(rawValue(r,k)))));if(rawSort){const collator=new Intl.Collator('ko',{numeric:true,sensitivity:'base'});rawView.sort((a,b)=>{const av=rawText(rawValue(a,rawSort)),bv=rawText(rawValue(b,rawSort));return (rawDesc?-1:1)*collator.compare(av,bv)})}rawVisible=0;$('#lmRawRows').innerHTML='';rawAppend();rawStatus();rawHead()}
- function rawAppend(){if(!rawPanel.isConnected)return;const slice=rawView.slice(rawVisible,rawVisible+rawChunk);if(!slice.length)return;const cols=rawColumns();const html=slice.map((r,i)=>`<tr data-property-origin="${lmListingOrigin(rawOriginItem(r))}" data-raw-idx="${rawVisible+i}" data-mobile-address="${esc([rawText(rawValue(r,'지역')),rawText(rawValue(r,'산')),rawText(rawValue(r,'번지')),rawText(rawValue(r,'호'))].map(v=>v.trim()).filter(Boolean).join(' ')||'주소 미입력')}" tabindex="0" title="클릭하여 원본 상세 팝업 열기">${cols.map(k=>k==='__lm_location__'?`<td class="lm-raw-location"><button type="button" class="alt" data-raw-location="${rawVisible+i}" aria-label="${esc(rawText(rawValue(r,'지역'))+' '+rawText(rawValue(r,'번지'))+' 위치')}">위치</button></td>`:k==='__lm_photo__'?`<td><button type="button" class="alt" data-mybox-property="${esc(r.lmRegistered?'workspace:'+r.id:r.lmNew?'new:'+r.id:r.lmGroup?'':'access:'+r.id)}" data-mybox-mode="photos" data-mybox-keyword="${esc([rawValue(r,'지역'),rawValue(r,'번지')].filter(Boolean).join(' ')+(rawValue(r,'호')?'-'+rawValue(r,'호'):''))}" aria-label="이 매물 MYBOX 물건사진 보기">사진 보기</button></td>`:k==='__lm_sheet_files__'?`<td><button type="button" class="alt" data-mybox-property="${esc(r.lmRegistered?'workspace:'+r.id:r.lmNew?'new:'+r.id:r.lmGroup?'':'access:'+r.id)}" data-mybox-mode="ledger" data-mybox-keyword="${esc([rawValue(r,'지역'),rawValue(r,'번지')].filter(Boolean).join(' ')+(rawValue(r,'호')?'-'+rawValue(r,'호'):''))}">물건장 보기</button></td>`:`<td data-property-col="${esc(k)}" data-label="${esc(k==='물건종류'?'종류':k)}" title="${esc(rawText(rawValue(r,k)).slice(0,250))}">${k==='매물출처'?lmListingSourceBadge(rawOriginItem(r)):esc(rawText(rawValue(r,k)))}</td>`).join('')}</tr>`).join('');$('#lmRawRows').insertAdjacentHTML('beforeend',html);rawVisible+=slice.length}
+ function rawAppend(){if(!rawPanel.isConnected)return;const slice=rawView.slice(rawVisible,rawVisible+rawChunk);if(!slice.length)return;const cols=rawColumns();const html=slice.map((r,i)=>`<tr data-property-origin="${lmListingOrigin(rawOriginItem(r))}" data-raw-idx="${rawVisible+i}" data-mobile-address="${esc([rawText(rawValue(r,'지역')),rawText(rawValue(r,'산')),rawText(rawValue(r,'번지')),rawText(rawValue(r,'호'))].map(v=>v.trim()).filter(Boolean).join(' ')||'주소 미입력')}" tabindex="0" title="클릭하여 원본 상세 팝업 열기">${cols.map(k=>k==='__lm_select__'?`<td class="lm-raw-select"><input type="checkbox" style="width:auto" data-raw-select="${esc(selectionKey(r))}" aria-label="매물 선택" ${selectedProperties.has(selectionKey(r))?'checked':''}></td>`:k==='__lm_location__'?`<td class="lm-raw-location"><button type="button" class="alt" data-raw-location="${rawVisible+i}" aria-label="${esc(rawText(rawValue(r,'지역'))+' '+rawText(rawValue(r,'번지'))+' 위치')}">위치</button></td>`:k==='__lm_photo__'?`<td><button type="button" class="alt" data-mybox-property="${esc(r.lmRegistered?'workspace:'+r.id:r.lmNew?'new:'+r.id:r.lmGroup?'':'access:'+r.id)}" data-mybox-mode="photos" data-mybox-keyword="${esc([rawValue(r,'지역'),rawValue(r,'번지')].filter(Boolean).join(' ')+(rawValue(r,'호')?'-'+rawValue(r,'호'):''))}" aria-label="이 매물 MYBOX 물건사진 보기">사진 보기</button></td>`:k==='__lm_sheet_files__'?`<td><button type="button" class="alt" data-mybox-property="${esc(r.lmRegistered?'workspace:'+r.id:r.lmNew?'new:'+r.id:r.lmGroup?'':'access:'+r.id)}" data-mybox-mode="ledger" data-mybox-keyword="${esc([rawValue(r,'지역'),rawValue(r,'번지')].filter(Boolean).join(' ')+(rawValue(r,'호')?'-'+rawValue(r,'호'):''))}">물건장 보기</button></td>`:`<td data-property-col="${esc(k)}" data-label="${esc(k==='물건종류'?'종류':k)}" title="${esc(rawText(rawValue(r,k)).slice(0,250))}">${k==='매물출처'?lmListingSourceBadge(rawOriginItem(r)):esc(rawText(rawValue(r,k)))}</td>`).join('')}</tr>`).join('');$('#lmRawRows').insertAdjacentHTML('beforeend',html);rawVisible+=slice.length;rawSelectionStatus()}
  function rawStatus(){if(!rawPanel.isConnected)return;const phase=rawBusy?' · 서버에서 계속 불러오는 중…':rawFinished?' · 전체 조회 완료':rawError?' · 조회 중단: '+rawError:'';$('#lmRawStatus').textContent=`불러온 원본 ${rawRows.length.toLocaleString('ko-KR')}건 · 조건 일치 ${rawView.length.toLocaleString('ko-KR')}건 · 화면 표시 ${rawVisible.toLocaleString('ko-KR')}건${phase}`}
  function rawOpenFilter(k,btn){const pop=$('#lmRawFilter');if(!pop.hidden&&rawFilterKey===k){pop.hidden=true;return}rawFilterKey=k;const values=[...new Set(rawRows.map(r=>rawText(rawValue(r,k))))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));const current=rawFilter[k]||new Set();pop.innerHTML=`<div class="lm-raw-pop-title">${esc(k==='물건종류'?'종류':k)} 필터</div><div class="row"><button type="button" class="alt" id="lmRawAsc">오름차순</button><button type="button" class="alt" id="lmRawDesc">내림차순</button></div><input id="lmRawValueQ" placeholder="필터 값 검색"><label class="lm-raw-option"><input type="checkbox" id="lmRawAll" ${!current.size?'checked':''}> (모두 선택)</label><div class="lm-raw-options" id="lmRawOptions"></div><div class="row"><button type="button" id="lmRawApply">적용</button><button type="button" class="alt" id="lmRawCancel">닫기</button></div><p class="muted" style="font-size:12px">현재까지 불러온 데이터의 값입니다. 전체 데이터 조회 완료 후 선택지를 다시 확인할 수 있습니다.</p>`;pop.hidden=false;const bounds=btn.getBoundingClientRect();pop.style.left=Math.max(8,Math.min(window.innerWidth-305,bounds.left))+'px';pop.style.top=Math.min(window.innerHeight-370,bounds.bottom+5)+'px';let picked=new Set(current);const options=pop.querySelector('#lmRawOptions');function optionDraw(){const q=pop.querySelector('#lmRawValueQ').value.toLocaleLowerCase('ko');const filtered=values.filter(v=>v.toLocaleLowerCase('ko').includes(q));options.innerHTML=filtered.slice(0,500).map((v,i)=>`<label class="lm-raw-option"><input type="checkbox" data-v="${i}" ${picked.has(v)?'checked':''}> ${esc(v||'(빈 값)')}</label>`).join('')||'<p>일치하는 값 없음</p>';options.querySelectorAll('[data-v]').forEach(el=>el.onchange=()=>{const v=filtered[Number(el.dataset.v)];if(el.checked)picked.add(v);else picked.delete(v);pop.querySelector('#lmRawAll').checked=false})}optionDraw();pop.querySelector('#lmRawValueQ').oninput=optionDraw;pop.querySelector('#lmRawAll').onchange=e=>{picked=new Set();optionDraw()};pop.querySelector('#lmRawAsc').onclick=()=>{rawSort=k;rawDesc=false;pop.hidden=true;rawRebuild()};pop.querySelector('#lmRawDesc').onclick=()=>{rawSort=k;rawDesc=true;pop.hidden=true;rawRebuild()};pop.querySelector('#lmRawApply').onclick=()=>{rawFilter[k]=picked;pop.hidden=true;rawRebuild()};pop.querySelector('#lmRawCancel').onclick=()=>pop.hidden=true}
  async function lmLoadNewProperties(){try{lmNewPropertyCache=await archiveAPI('lm_new_properties',{select:'id,serial_no,original_data,created_at',order:'serial_no.desc',limit:'5000'});rawRows=lmCombinedProperties();rawRebuild()}catch(e){$('#lmRawStatus').textContent='신규매물 조회 실패: '+e.message+' · SQL 설치를 확인하세요.'}}
@@ -3053,8 +3127,8 @@ function rawRebuild(){if(!rawPanel.isConnected)return;const q=$('#lmRawQ').value
  };
 }
  $('#lmRawNew').onclick=()=>{tab='properties';editing=null;window.lmShowPropertyForm=true;render();};$('#lmRawSearch').onclick=rawRebuild;['lmRawQ'].forEach(id=>{$('#'+id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();rawRebuild()}}});
- $('#lmRawWidthReset').onclick=()=>rawPanel.querySelector('.lm-raw-table')._lmColumnController?.reset();$('#lmRawRows').onclick=e=>{if(e.target.closest('[data-mybox-property]'))return;const locationButton=e.target.closest('[data-raw-location]');if(locationButton){e.preventDefault();e.stopPropagation();const r=rawView[Number(locationButton.dataset.rawLocation)];if(r)lmOpenGrisLocation(lmExcelRawLocation(r));return}const tr=e.target.closest('tr[data-raw-idx]');if(!tr)return;const r=rawView[Number(tr.dataset.rawIdx)];if(!r)return;if(r.lmGroup){tab='groups';render();const editBtn=[...document.querySelectorAll('[data-group-edit]')].find(b=>b.dataset.groupEdit===r.groupId);editBtn?.click();return}if(r.lmRegistered){editing={type:'property',id:r.id};tab='properties';window.lmShowPropertyForm=true;fastPropertyFormView();return}lmPropertyEditor(r)};
- $('#lmRawRows').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.target.click()}};
+ $('#lmRawWidthReset').onclick=()=>rawPanel.querySelector('.lm-raw-table')._lmColumnController?.reset();$('#lmRawRows').onchange=e=>{const b=e.target.closest('[data-raw-select]');if(!b||rawDeleting)return;b.checked?selectedProperties.add(b.dataset.rawSelect):selectedProperties.delete(b.dataset.rawSelect);rawSelectionStatus()};$('#lmRawRows').onclick=e=>{if(e.target.closest('.lm-raw-select,[data-mybox-property]'))return;const locationButton=e.target.closest('[data-raw-location]');if(locationButton){e.preventDefault();e.stopPropagation();const r=rawView[Number(locationButton.dataset.rawLocation)];if(r)lmOpenGrisLocation(lmExcelRawLocation(r));return}const tr=e.target.closest('tr[data-raw-idx]');if(!tr)return;const r=rawView[Number(tr.dataset.rawIdx)];if(!r)return;if(r.lmGroup){tab='groups';render();const editBtn=[...document.querySelectorAll('[data-group-edit]')].find(b=>b.dataset.groupEdit===r.groupId);editBtn?.click();return}if(r.lmRegistered){editing={type:'property',id:r.id};tab='properties';window.lmShowPropertyForm=true;fastPropertyFormView();return}lmPropertyEditor(r)};
+ $('#lmRawRows').onkeydown=e=>{if(e.target.closest('input,button'))return;if(e.key==='Enter'){e.preventDefault();e.target.click()}};
  $('#lmRawScroll').onscroll=()=>{const el=$('#lmRawScroll');if(el.scrollTop+el.clientHeight>=el.scrollHeight-550)rawAppend()};
  let debounce;['lmRawQ'].forEach(id=>{$('#'+id).oninput=()=>{clearTimeout(debounce);debounce=setTimeout(rawRebuild,180)}});$('#lmRawSource').onchange=rawRebuild;$('#lmRawOrigin').onchange=rawRebuild;$('#lmRawReset').onclick=()=>{$('#lmRawQ').value='';$('#lmRawSource').value='';$('#lmRawOrigin').value='';rawFilter={};rawSort='';rawRebuild()};$('#lmRawRefresh').onclick=()=>void rawLoadAll(true);
  async function rawLoadAll(force=false){
@@ -3327,7 +3401,7 @@ function lmOpenKakaoRecord(message,scope){
  <details><summary>카톡 원문</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(message.text)}</p></details>
  <form data-kakao-link-form>
  <label>이름·업체명·전화번호로 고객 검색<input type="search" data-search="customerId" placeholder="고객명 · 업체명 · 연락처 이름 · 전화번호" autocomplete="off"></label>
- <label>연결할 고객<select name="customerId"></select></label>
+ <label>연결할 고객 (메인 고객 기준)<select name="customerId"></select></label><label>실제 상담 상대방<select name="contactId"><option value="">미지정 / 회사 공통</option></select></label><p class="muted" data-kakao-contact-hint></p>
  <button type="button" class="alt" data-kakao-new-customer aria-expanded="false">+ 신규 고객 등록</button>
  <label>주소로 매물 검색<input type="search" data-search="propertyId" placeholder="주소 · 지번 · 매물명" autocomplete="off"></label>
  <label>연결할 매물<select name="propertyId"></select></label>
@@ -3361,10 +3435,12 @@ function lmOpenKakaoRecord(message,scope){
      if(current&&!options.includes(current))options.unshift(current);
      select.replaceChildren(new Option('선택 안 함',''));
      for(const item of options){
-       const label=isCustomer?[item.name,item.companyName,item.phone||item.mobile||item.tel,item.personCode]:[item.title,...propertyFields(item)];
+       const matching=isCustomer&&query?lmCustomerPeople(item).filter(p=>lmMatchTargetSearch(p,query)):[];
+       const label=isCustomer?[item.name,item.companyName,item.phone||item.mobile||item.tel,...matching.map(p=>'관계자: '+p.name+' '+(p.phone||''))]:[item.title,...propertyFields(item)];
        select.add(new Option(label.filter(Boolean).join(' · ')||'이름 미입력',item.id));
      }
      select.value=current?String(current.id):'';
+     if(isCustomer)drawKakaoContacts(existing?.customerId===select.value?existing.contactId??'':undefined,query);
      search.setAttribute('aria-description',query?`검색 결과 ${matches.length}건. 최대 50건 표시`:'검색어를 입력하세요');
    }
    draw(existing?.[field]);
@@ -3372,7 +3448,19 @@ function lmOpenKakaoRecord(message,scope){
    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();select.focus()}});
    return draw;
  }
+ function drawKakaoContacts(preferred,query=''){
+   const customer=get('customers',form.elements.customerId.value),select=form.elements.contactId;
+   const people=customer?lmCustomerPeople(customer):[];
+   select.replaceChildren(new Option('미지정 / 회사 공통',''));
+   people.forEach(p=>select.add(new Option([p.name,p.main?'메인 고객':p.role,p.phone].filter(Boolean).join(' · '),p.id)));
+   const matches=query?people.filter(p=>lmMatchTargetSearch(p,query)):[];
+   const previousName=existing?.customerId===customer?.id&&existing.contactName?people.filter(p=>p.name===existing.contactName):[];
+   select.value=preferred!==undefined?([...select.options].some(o=>o.value===preferred)?preferred:''):previousName.length===1?previousName[0].id:matches.length===1?matches[0].id:'';
+   select.disabled=!customer;
+   host.querySelector('[data-kakao-contact-hint]').textContent=customer?'같은 고객에 연결되며, 선택한 상담 상대방 이름도 이력에 저장됩니다.':'고객을 먼저 선택해 주세요.';
+ }
  const selectCustomer=bindSearch('customerId','customers',phone);
+ form.elements.customerId.onchange=()=>drawKakaoContacts(undefined,form.querySelector('[data-search="customerId"]').value);
  const newCustomerButton=host.querySelector('[data-kakao-new-customer]');
  const customerPanel=host.querySelector('[data-kakao-customer-panel]');
  let registration,customerStatus;
@@ -3460,7 +3548,7 @@ function lmOpenKakaoRecord(message,scope){
  };
  form.onsubmit=event=>{
    event.preventDefault();
-   const {customerId,propertyId,date,content,staff}=formObj(form);
+   const {customerId,propertyId,date,content,staff,contactId}=formObj(form);
    if(!customerId&&!propertyId){status.textContent='고객 또는 매물을 선택하세요.';return}
    if((customerId&&!get('customers',customerId))||(propertyId&&!get('properties',propertyId))){
      status.textContent='선택한 자료를 찾을 수 없습니다. 다시 검색해 주세요.';return;
@@ -3468,7 +3556,10 @@ function lmOpenKakaoRecord(message,scope){
    if(!content.trim()){status.textContent='연결할 내용을 입력하세요.';return}
    const before=db.records;
    const previous=before.find(record=>record.kakaoMessageId===message.id&&record.kakaoScope===scope);
-   const record={...previous,id:previous?.id||id(),date,content:content.trim(),customerId,propertyId,
+   const customer=get('customers',customerId);
+   const person=customer&&lmCustomerPeople(customer).find(p=>p.id===contactId);
+   const contactName=person?.name||(!contactId&&previous?.customerId===customerId&&!previous?.contactId?previous?.contactName||'':'');
+   const record={...previous,id:previous?.id||id(),date,content:content.trim(),customerId,propertyId,contactId:person?.id||'',contactName,
      staff,createdAt:previous?.createdAt||new Date().toISOString(),
      kakaoMessageId:message.id,kakaoScope:scope};
    db.records=previous?before.map(item=>item.id===previous.id?record:item):[...before,record];
@@ -4092,7 +4183,7 @@ window.addEventListener('beforeunload',e=>{if(cloudBusy||cloudPending||lmSyncSav
 /* v13.0 공동데이터 변경이력: 로그인 직원 기준, 저장 시점의 변경 필드만 기록 */
 let lmAuditBaseline=null;
 const lmAuditGroups={properties:'매물',customers:'고객',schedules:'일정·할 일'};
-const lmAuditFieldNames={title:'매물명',type:'거래유형',salePrice:'매매가',deposit:'보증금',rent:'월세',saleStatus:'매매진행',leaseStatus:'임대진행',staff:'담당자',staffs:'공동 담당자',coStaff:'공동담당자',note:'상세내용',noteRich:'상세내용 서식',content:'일정내용',date:'일정일',time:'시작시간',endTime:'종료시간',place:'장소',name:'고객명',companyName:'업체명',phone:'연락처',budget:'금액',wantedRegions:'희망지역',done:'완료상태'};
+const lmAuditFieldNames={primaryContactHistory:'메인 고객 변경 이력',primaryContact:'메인 관계자',contacts:'회사 관계자',title:'매물명',type:'거래유형',salePrice:'매매가',deposit:'보증금',rent:'월세',saleStatus:'매매진행',leaseStatus:'임대진행',staff:'담당자',staffs:'공동 담당자',coStaff:'공동담당자',note:'상세내용',noteRich:'상세내용 서식',content:'일정내용',date:'일정일',time:'시작시간',endTime:'종료시간',place:'장소',name:'고객명',companyName:'업체명',phone:'연락처',budget:'금액',wantedRegions:'희망지역',done:'완료상태'};
 const lmAuditIgnored=new Set(['updatedAt','createdAt','priceHistory','leasePriceHistory','manualPriceHistory']);
 function lmAuditSnapshot(){const result={};for(const key of Object.keys(lmAuditGroups))result[key]=new Map((db[key]||[]).map(item=>[String(item.id),JSON.parse(JSON.stringify(item))]));return result}
 function lmAuditText(v){if(v===undefined||v===null||v==='')return '미입력';const str=typeof v==='object'?JSON.stringify(v):String(v);return str.length>220?str.slice(0,220)+'…':str}
@@ -5081,7 +5172,7 @@ textarea{overflow-y:hidden;resize:vertical;box-sizing:border-box;min-height:3.5e
 .lm-property-col-resize{position:absolute;right:0;top:0;bottom:0;width:9px;cursor:col-resize;touch-action:none;z-index:6;border-right:2px solid #bdd0d7}
 .lm-property-col-resize:hover,.lm-property-col-resize:focus{background:#087e8350;outline:1px solid #087e83}
 body.lm-column-resizing,body.lm-column-resizing *{cursor:col-resize!important;user-select:none!important}
-.lm-raw-table th:first-child,.lm-raw-table td.lm-raw-location{position:sticky;left:0;background:#fff;z-index:2}.lm-raw-table th:first-child{top:0;background:#e7eff5;z-index:5}
+.lm-raw-table th:first-child,.lm-raw-table td.lm-raw-select{position:sticky;left:0;background:#fff;z-index:2;text-align:center}.lm-raw-table td.lm-raw-location{position:static}.lm-raw-table th:first-child{top:0;background:#e7eff5;z-index:5}
 .lm-raw-table tbody tr:hover td.lm-raw-location{background:#eaf6f6}.lm-raw-table :is([data-raw-location],[data-mybox-property],[data-lm-photo-property],[data-lm-sheet-files]>button){padding:3px 6px;font-size:11px;min-height:24px;line-height:1.2;white-space:nowrap}
 .lm-raw-table [data-lm-photo-property] .lm-photo-cover{display:block;width:56px;height:42px;object-fit:cover}
 </style>
